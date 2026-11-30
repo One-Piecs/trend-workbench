@@ -57,10 +57,12 @@ function hubEnvCandidates(){
     if(process.env.APPDATA)candidates.push(join(process.env.APPDATA,'TrendWorkbench','hub.env'));
     if(process.env.LOCALAPPDATA)candidates.push(join(process.env.LOCALAPPDATA,'TrendWorkbench','hub.env'));
   }
+  candidates.push(join(homedir(),'.config','longbridge-hub','hub.local.env'));
   candidates.push(join(homedir(),'.config','longbridge-hub','hub.env'));
   return [...new Set(candidates)];
 }
 
+let hubStartupLog='';
 if(process.env.TREND_WORKBENCH_LONGBRIDGE_HUB!=='0'){
   if(!process.env.TREND_WORKBENCH_LONGBRIDGE_HUB_URL){
     for(const envPath of hubEnvCandidates()){
@@ -68,7 +70,7 @@ if(process.env.TREND_WORKBENCH_LONGBRIDGE_HUB!=='0'){
       try{rawText=readFileSync(envPath,'utf8');}catch{continue;}
       const parsed=parseHubEnv(rawText);
       if(parsed.disabled)break;
-      const isDefaultHubEnv=basename(dirname(envPath))==='longbridge-hub'&&basename(envPath)==='hub.env';
+      const isDefaultHubEnv=basename(dirname(envPath))==='longbridge-hub'&&(basename(envPath)==='hub.env'||basename(envPath)==='hub.local.env');
       const candidateUrl=parsed.url||(parsed.port||isDefaultHubEnv?`http://127.0.0.1:${parsed.port||'44130'}`:'');
       if(!candidateUrl)continue;
       try{
@@ -76,6 +78,13 @@ if(process.env.TREND_WORKBENCH_LONGBRIDGE_HUB!=='0'){
         if(probe.ok){
           const health=await probe.json().catch(()=>null);
           if(health&&typeof health==='object'&&'upstream' in health){
+            if(parsed.token){
+              const authProbe=await fetch(`${candidateUrl}/v1/capabilities`,{
+                headers:{Authorization:`Bearer ${parsed.token}`},
+                signal:AbortSignal.timeout(2000),
+              }).catch(()=>null);
+              if(authProbe&&(authProbe.status===401||authProbe.status===403))continue;
+            }
             process.env.TREND_WORKBENCH_LONGBRIDGE_HUB_URL=candidateUrl;
             if(parsed.token&&!process.env.TREND_WORKBENCH_LONGBRIDGE_HUB_TOKEN){
               process.env.TREND_WORKBENCH_LONGBRIDGE_HUB_TOKEN=parsed.token;
@@ -88,7 +97,7 @@ if(process.env.TREND_WORKBENCH_LONGBRIDGE_HUB!=='0'){
   }
   if(isLongbridgeHubConfigured()){
     const caps=await getLongbridgeHubCapabilities({force:true});
-    console.log(`Longbridge Hub connected (${caps.ready?'ready':caps.status}, US:${caps.usRealtime}, HK:${caps.hkRealtime}, CN:${caps.cnRealtime})`);
+    hubStartupLog=`Longbridge Hub connected (${caps.ready?'ready':caps.status}, US:${caps.usRealtime}, HK:${caps.hkRealtime}, CN:${caps.cnRealtime})`;
   }
 }
 
@@ -519,6 +528,7 @@ function listenOnHost(host,bindPort){
       allowedOrigins.add(`http://${hdrHost}:${port}`);
     }
     if(process.argv.includes('--announce-ready'))console.log(`TREND_WORKBENCH_READY ${port}`);
+    if(hubStartupLog)console.log(hubStartupLog);
     console.log(`Trend Workbench ${origin} (hosts: ${listenHosts.join(', ')}) · pid ${process.pid}`);
     watchlistSync.start();
     scheduleExit(90000);

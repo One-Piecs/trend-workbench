@@ -2,7 +2,7 @@
 
 本文件记录 `trend-workbench` 的主要功能变更与修复说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased] - 2026-11-26（分支 `feat/longbridge-hub-integration`）
+## [Unreleased] - 2026-11-30（分支 `feat/longbridge-hub-integration`）
 
 ### 新增（Added）
 - **接入独立 `longbridge-hub` 行情网关服务**：
@@ -20,13 +20,20 @@
   - 在 `work/local-workbench/server.mjs` 新增 `GET /api/live-stream`（`text/event-stream`）向下游推送 `status`、`candle` 与 `quote` 事件；
   - 更新前端 `work/chan-market/lib/live-stream.ts`、`work/chan-market/lib/live-candle.ts`、`work/chan-market/hooks/use-live-candles.ts` 与 `work/chan-market/app/page.tsx`：当使用 Longbridge 行情源时通过 `EventSource` 实时更新在走 K 线与顶部最新报价，SSE 推流健康时自动暂停冗余的 `/api/live-quote` 轮询，断线降级时自动恢复轮询。
 - **Hub 自动发现与健康检查**：
-  - `server.mjs` 启动时依次读取环境变量（`TREND_WORKBENCH_LONGBRIDGE_HUB`、`TREND_WORKBENCH_LONGBRIDGE_HUB_URL`/`TOKEN`）、桌面端配置文件（`~/.config/trend-workbench/hub.env`、macOS `~/Library/Application Support/TrendWorkbench/hub.env`、Windows `%APPDATA%\TrendWorkbench\hub.env`）及本机 `~/.config/longbridge-hub/hub.env`（支持 `TREND_WORKBENCH_LONGBRIDGE_HUB_URL`/`LB_HUB_URL` 指向远端或本机 Hub），并在 `GET /health` 返回 `longbridgeHub` 能力摘要（不暴露任何 Token）。
+  - `server.mjs` 启动时依次读取环境变量（`TREND_WORKBENCH_LONGBRIDGE_HUB`、`TREND_WORKBENCH_LONGBRIDGE_HUB_URL`/`TOKEN`）、桌面端配置文件（`~/.config/trend-workbench/hub.env`、macOS `~/Library/Application Support/TrendWorkbench/hub.env`、Windows `%APPDATA%\TrendWorkbench\hub.env`）及本机 `~/.config/longbridge-hub/hub.local.env` / `hub.env`（支持 `TREND_WORKBENCH_LONGBRIDGE_HUB_URL`/`LB_HUB_URL` 指向远端或本机 Hub），探测时携带 Bearer Token 校验 `/v1/capabilities`（跳过 `401`/`403` 失效配置），并在 `GET /health` 返回 `longbridgeHub` 能力摘要（不暴露任何 Token）。
+- **多 IP 侦听与 Linux 自动部署**：
+  - `server.mjs` 支持 `--hosts` / `--host` 与 `TREND_WORKBENCH_HOSTS` 绑定多个侦听地址（桌面默认仍仅绑定 `127.0.0.1`），并按已绑定地址与端口扩展 `Host` / `Origin` 精确白名单；
+  - `deploy/linux/deploy.sh` 支持 `--hosts`，未显式指定时自动探测 `tailscale ip -4` 与 `127.0.0.1` 组合写入 `trend-workbench.service`。
 - **测试覆盖**：
   - 新增 `work/chan-market/tests/longbridge-hub.test.ts` 与 `work/local-workbench/longbridge-hub-stream.test.mjs`，并补充 `history-cache.test.mjs`、`watchlist-sync.test.mjs`、`quote-overlay.test.ts` 与 `search-all.test.ts` 用例。
 
 ### 变更与修复（Changed / Fixed）
 - **区分 Longbridge 起点时间戳与公开 A 股终点时间戳**：修复 A 股与港股在 `timeframe-context.ts`、`feed-health.ts`、`breakout-vwap.ts`、`confluence.ts`、`higher-from-primary.ts`、`history-gaps.ts`、`forecast.ts`、`forecast-journal.ts`、`forecast-validation-minutes.ts` 及 `quote-overlay.ts` 中误将 Longbridge A 股误判为周期终点标注的问题，并正确处理港股/A 股收盘竞价柱（`16:00` HKT / `15:00` CST）与午休分段边界。
 - **跨市场搜索与缓存一致性**：`SEARCH_MARKETS` 加入 `hk` 并避免 6 位 A 股代码触发港股目录查询、同名 A/H 股并列时保持 A 股优先；扩展 `history-cache.mjs` 与 `watchlist-sync.mjs` 以持久化 Longbridge 港股与实时 A 股系列；Hub 不可用或未就绪时平滑回退 Longbridge CLI 或公开行情源。
+- **桌面端与界面修复**：
+  - 修复 `server.mjs` 在存在 `hub.env` 时先于 `TREND_WORKBENCH_READY` 打印 Hub 连接日志导致打包验收 `verify_service.py` 握手失败的问题；
+  - 修复 `MarketBattle`（多空之战）在美股夜盘/盘前/盘后期间因 `getFeedHealth` 仅看常规时段而被显示为「休市 / 休市价格」的问题，改为展示对应时段与实时报价标签；
+  - 修复 K 线图十字线时间标签背景框在中文界面按全角宽度估算导致 ASCII 时间串背景过长的问题。
 
 ---
 
