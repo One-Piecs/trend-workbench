@@ -2,7 +2,7 @@
 #import <WebKit/WebKit.h>
 
 static NSString *const productName = @"趋势判断工作台";
-static NSString *const origin = @"http://127.0.0.1:43127";
+static NSString *const origin = @"http://127.0.0.1:43137";
 
 @interface WorkbenchDelegate : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
 @property(strong) NSWindow *window;
@@ -72,7 +72,7 @@ static NSString *const origin = @"http://127.0.0.1:43127";
     NSURL *resources = NSBundle.mainBundle.resourceURL;
     self.service = [NSTask new];
     self.service.executableURL = [bundle URLByAppendingPathComponent:@"Contents/Helpers/node"];
-    self.service.arguments = @[[resources URLByAppendingPathComponent:@"server.mjs"].path, @"--port", @"43127", @"--announce-ready"];
+    self.service.arguments = @[[resources URLByAppendingPathComponent:@"server.mjs"].path, @"--port", @"43137", @"--announce-ready"];
     self.service.currentDirectoryURL = resources;
     NSPipe *pipe = [NSPipe pipe];
     self.service.standardOutput = pipe;
@@ -82,7 +82,7 @@ static NSString *const origin = @"http://127.0.0.1:43127";
         dispatch_async(dispatch_get_main_queue(), ^{
             WorkbenchDelegate *controller = owner;
             [controller stopWithError:controller.ready ? @"本机行情服务已退出，请重新打开工作台。" :
-                @"无法启动本机行情服务。请确认应用已完整解压，并检查本机端口 43127 是否被其他程序占用。"];
+                @"无法启动本机行情服务。请确认应用已完整解压，并检查本机端口 43137 是否被其他程序占用。"];
         });
     };
     NSError *error = nil;
@@ -98,7 +98,7 @@ static NSString *const origin = @"http://127.0.0.1:43127";
                 if (!chunk.length) return;
                 [pending appendData:chunk];
                 NSString *message = [[NSString alloc] initWithData:pending encoding:NSUTF8StringEncoding];
-                if (![message containsString:@"TREND_WORKBENCH_READY 43127\n"]) continue;
+                if (![message containsString:@"TREND_WORKBENCH_READY 43137\n"]) continue;
                 dispatch_async(dispatch_get_main_queue(), ^{ [self openWorkbench]; });
                 return;
             }
@@ -125,17 +125,24 @@ static NSString *const origin = @"http://127.0.0.1:43127";
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     NSURL *url = action.request.URL;
-    BOOL local = [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"]
-        && [url.port isEqualToNumber:@43127] && !url.user && !url.password;
+    BOOL loopback = [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"]
+        && !url.user && !url.password;
+    BOOL local = loopback && [url.port isEqualToNumber:@43137];
+    // The main frame obtains the radar's ephemeral loopback port over local IPC.
+    WKSecurityOrigin *source = action.sourceFrame.securityOrigin;
+    BOOL radar = loopback && url.port.integerValue >= 1024 && action.targetFrame && !action.targetFrame.isMainFrame
+        && action.sourceFrame.isMainFrame && [source.protocol isEqualToString:@"http"]
+        && [source.host isEqualToString:@"127.0.0.1"] && source.port == 43137 && [url.path isEqualToString:@"/"];
     if (action.shouldPerformDownload && (local || [url.absoluteString hasPrefix:[@"blob:" stringByAppendingFormat:@"%@/", origin]])) {
         decision(WKNavigationActionPolicyDownload);
-    } else if (local && action.targetFrame) {
+    } else if ((local && action.targetFrame) || radar) {
         decision(WKNavigationActionPolicyAllow);
     } else {
         decision(WKNavigationActionPolicyCancel);
-        if (action.navigationType == WKNavigationTypeLinkActivated &&
-            ([url.absoluteString isEqualToString:@"https://x.com/bi_9527zx"] ||
-             [url.absoluteString isEqualToString:@"https://t.me/jujishou9527"])) {
+        NSArray *externalHosts = @[@"x.com", @"t.me", @"github.com", @"cloud.ave.ai", @"pro.ave.ai",
+            @"share.ave.ai", @"avebubble.github.io", @"ave-cloud.gitbook.io"];
+        if (action.navigationType == WKNavigationTypeLinkActivated && [url.scheme isEqualToString:@"https"]
+            && !url.user && !url.password && !url.port && [externalHosts containsObject:url.host.lowercaseString]) {
             [NSWorkspace.sharedWorkspace openURL:url];
         }
     }

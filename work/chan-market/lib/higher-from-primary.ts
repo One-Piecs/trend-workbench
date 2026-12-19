@@ -1,3 +1,5 @@
+import {isChicagoFuture,tradesContinuously,isAsiaFuture} from './market-kinds.ts';
+import {adjustmentKind,provider} from './market-feed-identity.ts';
 import type { Candle, Interval, MarketData } from './market-types';
 import { aggregateEquityFourHour } from './equity-four-hour.ts';
 import { candleAvailableAt, exchangeClock, higherInterval } from './timeframe-context.ts';
@@ -9,25 +11,6 @@ export const SAME_SOURCE_AGGREGATION = ' · 真实同源聚合';
 const DAY = 86400;
 const duration: Partial<Record<Interval, number>> = { '1m':60, '5m':300, '15m':900, '30m':1800, '1h':3600, '4h':14400, '1d':DAY, '1w':7*DAY };
 
-// Keep provider and adjustment identity aligned with confluence.ts. The suffix
-// describes construction, not a different price feed or adjustment convention.
-function provider(source: string): string {
-  const value = source.replace(/\s*·\s*真实同源聚合\s*$/i, '').replace(/\s*·\s*(?:30分(?:钟)?|1小时)聚合4小时\s*$/i, '').trim().toLowerCase();
-  if (/^yahoo finance/.test(value)) return 'yahoo-finance';
-  if (/^腾讯证券/.test(value)) return 'tencent';
-  if (/^东方财富/.test(value)) return 'eastmoney';
-  if (/^新浪财经/.test(value)) return 'sina';
-  return value;
-}
-function adjustmentKind(value: string): string | null {
-  if (/未独立核验|未知|unknown/i.test(value)) return null;
-  if (/不复权|unadjusted|no adjustment/i.test(value)) return 'unadjusted';
-  if (/后复权|backward adjusted/i.test(value)) return 'backward';
-  if (/前复权|forward adjusted/i.test(value)) return 'forward';
-  if (/按调整后收盘价等比例调整OHLC/i.test(value)) return 'adjusted-close-ratio';
-  if (/来源原始OHLC|未请求复权/i.test(value)) return 'unadjusted';
-  return null;
-}
 export function compatibleMarketFeeds(primary: MarketData, higher: MarketData): boolean {
   if (!primary.source || !higher.source || !primary.adjustment || !higher.adjustment) return false;
   const adjustment = adjustmentKind(primary.adjustment);
@@ -91,17 +74,21 @@ function crypto(primary:MarketData, target:Interval, asOf:number):Aggregation|nu
 /** Only verified trading dates/slots are required. No missing bar is inferred. */
 function equities(primary:MarketData, target:Interval, asOf:number):Aggregation|null {
   const market=primary.instrument.market;
-  if(market!=='us'&&market!=='cn')return null;
+  if(tradesContinuously(market)||isChicagoFuture(market)||isAsiaFuture(market))return null;
   const source=primary.source;
   const endLabelled=market==='cn' && /^(?:东方财富|腾讯证券|新浪财经)/.test(source)
     || market==='us' && /^东方财富/.test(source);
-  const startLabelled=market==='us' && /^Yahoo Finance/i.test(source);
+  const startLabelled=market==='us' && /^Yahoo Finance/i.test(source)
+    || market==='hk' && /^(?:Yahoo Finance|东方财富|腾讯证券)/i.test(source);
   if(!endLabelled&&!startLabelled)return null;
   if(target==='4h'&&(primary.interval==='30m'||primary.interval==='1h')) {
+    if(market==='hk'&&primary.interval==='1h')return null;
     const result=aggregateEquityFourHour(primary.candles,{market,sourceInterval:primary.interval,timestamp:endLabelled?'end':'start',now:asOf});
     return {candles:result.candles.filter(c=>c.closed===true),skipped:result.discardedBuckets+result.excludedRows+result.candles.filter(c=>c.closed!==true).length};
   }
   const weekly=target==='1w'&&(primary.interval==='1d'||market==='cn'&&primary.interval==='4h');
+  // HK regular intraday bars do not guarantee inclusion of the closing auction.
+  // Request the native daily bar rather than inventing an official daily close.
   const daily=target==='1d'&&(market==='cn'&&primary.interval==='1h'||market==='us'&&primary.interval==='4h');
   if(!weekly&&!daily)return null;
   const groups=new Map<number,{time:number;rows:Candle[];slots:number[]}>();
@@ -149,8 +136,8 @@ export function deriveHigherFromPrimary(primary:MarketData):MarketData|null {
   const start=positiveRunStart(primary.candles,primary.instrument.market,bar=>bar.closed===true&&candleAvailableAt(bar,'commodity',primary.interval)<=asOf);
   if(start)primary={...primary,candles:primary.candles.slice(start)};
   if(!primary.candles.length||primary.candles.some((c,i)=>!valid(c)||i>0&&c.time<=primary.candles[i-1].time))return null;
-  const result=primary.instrument.market==='crypto'?crypto(primary,target,asOf)
-    :primary.instrument.market==='commodity'?commodity(primary,target,asOf):equities(primary,target,asOf);
+  const result=tradesContinuously(primary.instrument.market)?crypto(primary,target,asOf)
+    :isChicagoFuture(primary.instrument.market)?commodity(primary,target,asOf):equities(primary,target,asOf);
   if(!result||result.candles.length<35)return null;
   return {
     ...primary,interval:target,candles:result.candles,source:primary.source+SAME_SOURCE_AGGREGATION,

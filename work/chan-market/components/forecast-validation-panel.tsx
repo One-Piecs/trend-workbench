@@ -4,7 +4,7 @@ import {useLanguage,type Language} from '@/lib/language';
 import {loadForecastValidationReport,type ValidationReportResult,type ValidationSummary} from '@/lib/forecast-validation-report';
 import {forecastPeriod} from './forecast-copy';
 
-const marketNames={crypto:['加密货币','Crypto'],us:['美股','US equities'],cn:['A股','A-shares'],commodity:['大宗商品','Commodities']} as const;
+import {marketNames} from '@/lib/market-kinds';
 export function ForecastValidationResults({summary,language}:{summary:ValidationSummary;language:Language}) {
   const t=(zh:string,en:string)=>language==='zh'?zh:en;
   const insufficient=summary.results.some(r=>r.baseline.completed<30||r.shadow.completed<30||r.baseline.sampleStatus==='insufficient'||r.shadow.sampleStatus==='insufficient');
@@ -30,7 +30,8 @@ export function ForecastValidationResults({summary,language}:{summary:Validation
         })}</tbody>
       </table>
     </div>
-    {hasMinutes&&<p className="validation-explanation">{t('同根双触及指入场后同一根K线碰到止损和第二止盈。同源分钟线能查清先后时计入结果；顺序不明的单列，不计入平均净R。','A dual hit touches both the stop and second target in one bar after entry. Same-source minute candles can resolve the order. Uncertain exits are excluded from mean net R.')}</p>}
+    <p className="validation-explanation">{t('历史验证按入场时的结构止损和第一止盈计算，先触及哪一个，就按该价位全仓退出。跳空穿过止损时按开盘价计算。','Each modeled trade exits in full at its original structural stop or first profit target, whichever is reached first. A gap through the stop uses the opening price.')}</p>
+    {hasMinutes&&<p className="validation-explanation">{t('同根 K 线触及止损和第一止盈时，用开盘价或同源分钟线判断先后。顺序不明的单独计数，不计入平均净 R。','When a candle touches both the stop and first target, its opening price or matching one-minute candles can establish their order. Uncertain exits are counted separately and excluded from mean net R.')}</p>}
     <p className="validation-explanation">{t('R按最初止损距离计，已计假设成本；不是账户收益。','R uses the initial stop distance and includes assumed costs; it is not an account return.')}</p>
   </>;
 }

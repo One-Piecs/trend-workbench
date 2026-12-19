@@ -1,3 +1,5 @@
+import {isAsiaFuture,isChicagoFuture,tradesContinuously} from './market-kinds.ts';
+import {breakoutBarContinuity} from './breakout-vwap.ts';
 import {consecutiveCommodityBars} from './commodity-session.ts';
 import { analyze } from './chan.ts';
 import { buildForecast } from './forecast.ts';
@@ -9,7 +11,8 @@ import { compatibleMarketFeeds, deriveHigherFromPrimary } from './higher-from-pr
 import { createMinuteExitResolver, type IntrabarUnknown } from './forecast-validation-minutes.ts';
 
 /** Offline research only. No orders, production state or live filter switches. */
-export const FORECAST_VALIDATION_VERSION='forecast-validation-1.1';
+export const FORECAST_VALIDATION_VERSION='forecast-validation-1.2';
+export const VALIDATION_EXIT_MODEL='full-position-first-target-or-structure-stop';
 export interface ForecastValidationCosts {feeBps:number;slippageBps:number}
 export interface ForecastValidationInput {
   primary:MarketData;higher?:MarketData;minute?:MarketData;label?:string;
@@ -28,7 +31,7 @@ export interface ForecastValidationOutcome {
   id:string;side:'long'|'short';publishedAt:number;status:ValidationOutcomeStatus;
   conditionAt?:number;conditionIndex?:number;entryAt?:number;entryIndex?:number;entryPrice?:number;
   exitAt?:number;exitIndex?:number;exitPrice?:number;
-  exitReason?:'stop'|'gap-stop'|'target2';
+  exitReason?:'stop'|'gap-stop'|'target1';
   intrabarResolution?:'minute'|IntrabarUnknown;
   netReturnPct?:number;netR?:number;overlapsWith?:string;
   shadowAccepted:boolean;duplicateGeometry:boolean;reason:string;
@@ -64,8 +67,9 @@ function geometry(p:ReadyForecastSide):boolean {
 function hasGap(previous:Candle,next:Candle,data:MarketData):boolean {
   const market=data.instrument.market,interval=data.interval;
   const spans={'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800};
-  if(market==='commodity')return !consecutiveCommodityBars(previous.time,next.time,interval);
-  if(market==='crypto') {
+  if(isChicagoFuture(market))return !consecutiveCommodityBars(previous.time,next.time,interval);
+  if(isAsiaFuture(market)||market==='hk')return !breakoutBarContinuity(market,interval,data.source,data.instrument.symbol)(previous,next);
+  if(tradesContinuously(market)) {
     if(interval==='1M'){const d=new Date(previous.time*1000);return next.time>Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000+1;}
     return next.time-previous.time>spans[interval]+1;
   }
@@ -134,25 +138,26 @@ function evaluateFrozenForecast(observation:FrozenForecastObservation,data:Marke
     if(i>nextIndex&&hasGap(bars[i-1],b,data))return {...entered,status:'data-gap',reason:'A post-entry data gap leaves the modeled position outcome unknown.'};
     const gapStop=buy?b.open<=p.invalidationPrice:b.open>=p.invalidationPrice;
     const stopped=buy?b.low<=p.invalidationPrice:b.high>=p.invalidationPrice;
-    const targeted=buy?b.high>=p.targets[1].price:b.low<=p.targets[1].price;
+    const firstTarget=p.targets[0].price;
+    const targeted=buy?b.high>=firstTarget:b.low<=firstTarget;
     if(!stopped&&!targeted)continue;
     if(data.instrument.market==='cn') {
       // Coarse weekly/monthly OHLC cannot resolve whether the exit fell on the
       // purchase day. Never credit a fill that may violate settlement rules.
       if(i===nextIndex&&['1w','1M'].includes(data.interval)||exchangeClock(entryAt,'cn').date===exchangeClock(forecastBarStart(b,data),'cn').date)return {...entered,status:'restricted-exit',reason:'A-share T+1 cannot be established for this exit (same purchase day or coarse entry weekly/monthly bar). No realized return credited.'};
     }
-    const opensAtTarget=buy?b.open>=p.targets[1].price:b.open<=p.targets[1].price;
-    let exitReason:ForecastValidationOutcome['exitReason']=gapStop?'gap-stop':opensAtTarget||!stopped?'target2':'stop';
-    let rawExit=gapStop?b.open:exitReason==='stop'?p.invalidationPrice:p.targets[1].price;
+    const opensAtTarget=buy?b.open>=firstTarget:b.open<=firstTarget;
+    let exitReason:ForecastValidationOutcome['exitReason']=gapStop?'gap-stop':opensAtTarget||!stopped?'target1':'stop';
+    let rawExit=gapStop?b.open:exitReason==='stop'?p.invalidationPrice:firstTarget;
     let exitAt=candleAvailableAt(b,data.instrument.market,data.interval,data.source);
     let intrabarResolution:'minute'|undefined;
     if(stopped&&targeted&&!gapStop&&!opensAtTarget) {
-      const evidence=resolveMinute(b,buy,p.invalidationPrice,p.targets[1].price);
+      const evidence=resolveMinute(b,buy,p.invalidationPrice,firstTarget);
       if(evidence.resolution!=='minute')return {...entered,status:'ambiguous-exit',exitIndex:i,exitAt,intrabarResolution:evidence.resolution,reason:'Both exit levels were touched. Their order is unknown; the position ended by this bar close and no return is credited.'};
-      exitReason=evidence.reason;rawExit=evidence.price;exitAt=evidence.availableAt;intrabarResolution='minute';
+      exitReason=evidence.reason==='target'?'target1':evidence.reason;rawExit=evidence.price;exitAt=evidence.availableAt;intrabarResolution='minute';
     }
     const exit=rawExit*(1-sign*slip),net=sign*(exit-entry)-(entry+exit)*fee;
-    return {...entered,status:'closed',exitAt,exitIndex:i,exitPrice:exit,exitReason,intrabarResolution,netReturnPct:net/entry*100,netR:net/Math.abs(entry-p.invalidationPrice),reason:'One-unit hypothetical event outcome with frozen stop/T2 and costs; not an actual fill or account return.'};
+    return {...entered,status:'closed',exitAt,exitIndex:i,exitPrice:exit,exitReason,intrabarResolution,netReturnPct:net/entry*100,netR:net/Math.abs(entry-p.invalidationPrice),reason:'One-unit hypothetical event outcome with a full exit at the frozen stop or first target and costs; not an actual fill or account return.'};
   }
   return entered;
 }
@@ -227,9 +232,9 @@ export function validateForecast(input:ForecastValidationInput) {
     const start=warmup+Math.floor((candles.length-warmup)*fold/foldCount),end=warmup+Math.floor((candles.length-warmup)*(fold+1)/foldCount)-1;
     const result=runWindow(fold+1,start,end);windows.push(result);baseline.push(...result.baselineOutcomes);shadow.push(...result.shadowOutcomes);
   }
-  return {schemaVersion:1,validationVersion:FORECAST_VALIDATION_VERSION,label:input.label??`${primary.instrument.market}:${primary.instrument.symbol}:${primary.interval}`,
+  return {schemaVersion:1,validationVersion:FORECAST_VALIDATION_VERSION,exitModel:VALIDATION_EXIT_MODEL,label:input.label??`${primary.instrument.market}:${primary.instrument.symbol}:${primary.interval}`,
     data:{market:primary.instrument.market,symbol:primary.instrument.symbol,interval:primary.interval,source:primary.source,adjustment:primary.adjustment,capturedAt:primary.asOf,totalBars:input.primary.candles.length,closedBars:candles.length,firstTime:candles[0]?.time??null,lastTime:candles.at(-1)?.time??null},
-    method:{model:'current buildForecast; legacy tradePlans disabled',folds:foldCount,warmupFraction,warmupBars:warmup,penMode:input.penMode??'new',costs,minimumCompleted,positionPolicy:'one open position per instrument per fold; earliest publication wins',shadowRule:'regime.status=ready AND regime.state=trend; research only',confirmationExpiryBars:12,exit:'frozen stop or target2; no partial target1 exit',boundaryProcessingDelaySeconds:0},
+    method:{model:'current buildForecast; legacy tradePlans disabled',folds:foldCount,warmupFraction,warmupBars:warmup,penMode:input.penMode??'new',costs,minimumCompleted,positionPolicy:'one open position per instrument per fold; earliest publication wins',shadowRule:'regime.status=ready AND regime.state=trend; research only',confirmationExpiryBars:12,exit:'full position exits at the frozen structural stop or first target',boundaryProcessingDelaySeconds:0},
     modelVersions:[...new Set(windows.flatMap(w=>w.observations.map(o=>o.modelVersion)))],parameterVersions:[...new Set(windows.flatMap(w=>w.observations.map(o=>o.parameterVersion)))],analysisVersions:[...new Set(windows.flatMap(w=>w.observations.map(o=>o.analysisVersion)))],
     status:!enough?'insufficient-history':'unvalidated',evidenceSufficient:false,activationRecommendation:'Do not activate the regime filter from these reports.',
     baseline:summarizeForecastValidation(baseline,minimumCompleted),shadow:summarizeForecastValidation(shadow,minimumCompleted),windows,

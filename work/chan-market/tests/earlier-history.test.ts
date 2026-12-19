@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createHistorySession, joinSnapshot} from '../lib/earlier-history.ts';
+import {AUTO_HISTORY_TARGET, createHistorySession, historySeriesKey, joinSnapshot} from '../lib/earlier-history.ts';
 import {endAtTime} from '../lib/chart-viewport.ts';
 import type {Candle, MarketData} from '../lib/market-types';
 
@@ -73,4 +73,107 @@ test('bad pages keep the previous bars intact and allow a retry', async () => {
     assert.equal(session.read().status,'ready');
     assert.deepEqual(times(session.read().bars),[8,9,10,11,12]);
   }
+});
+
+function fill(start: number, count: number) {
+  return Array.from({length:count}, (_, i) => bar(start + i));
+}
+
+test('opening a symbol fills the reference window serially, preserves the view and allows further manual history', async () => {
+  const data = {...feed, candles:fill(9000, 801)};
+  const limits: number[] = [], starts: number[] = [];
+  let active = 0, maxActive = 0;
+  const session = createHistorySession(async url => {
+    const params = new URL(String(url), 'http://localhost').searchParams;
+    const before = Number(params.get('before')), limit = Number(params.get('limit'));
+    limits.push(limit);
+    starts.push(before);
+    maxActive = Math.max(maxActive, ++active);
+    await Promise.resolve();
+    active--;
+    return Response.json({...identity,status:'more',candles:fill(before-limit, limit)});
+  }, historySeriesKey(data));
+  assert.equal(session.referencePending(data, data.candles.length), true);
+  const loading = session.load(data, true);
+  assert.equal(joinSnapshot(session.read().bars, data.candles), data.candles);
+  await Promise.all([session.load(data), session.load(data, true), loading]);
+  assert.equal(maxActive, 1);
+  assert.deepEqual(limits, [500,500,500,500,399]);
+  assert.deepEqual(starts, [9000,8500,8000,7500,7000]);
+  assert.equal(session.read().bars.length, AUTO_HISTORY_TARGET);
+  assert.equal(session.read().bars[endAtTime(session.read().bars, 9500)-1].time, 9500);
+  assert.equal(session.referencePending(data, session.read().bars.length), false);
+  await session.load(data, true);
+  assert.equal(limits.length, 5);
+  await session.load(data);
+  assert.equal(session.read().bars.length, AUTO_HISTORY_TARGET + 500);
+});
+
+test('short archives stop, errors wait for manual retry, and the retry resumes the unfinished reference window', async () => {
+  const replies = [Response.json(page([9])), new Response(null, {status:503}), Response.json(page([8])), Response.json(page([7], 'end'))];
+  const session = createHistorySession(async () => replies.shift()!);
+  await session.load(feed, true);
+  assert.equal(session.read().status, 'error');
+  assert.equal(session.referencePending(feed, session.read().bars.length), false);
+  await session.load({...feed,candles:feed.candles.map(b=>({...b}))}, true);
+  assert.equal(replies.length, 2);
+  await session.load(feed);
+  assert.equal(session.read().status, 'end');
+  assert.equal(replies.length, 0);
+  assert.deepEqual(times(session.read().bars), [7,8,9,10,11,12]);
+});
+
+test('a cancelled or superseded reference load cannot schedule its next page or overwrite its replacement', async () => {
+  const pending: {signal:AbortSignal; finish:(r:Response)=>void}[] = [];
+  const session = createHistorySession((_url, init) => new Promise(resolve => {
+    pending.push({signal:init!.signal!, finish:resolve});
+  }), historySeriesKey(feed));
+  const original = session.load(feed, true);
+  session.cancel();
+  assert.equal(pending[0].signal.aborted, true);
+  const next = session.load(feed, true);
+  pending[0].finish(Response.json(page([8])));
+  await original;
+  assert.equal(session.read().status, 'loading');
+  pending[1].finish(Response.json(page([9], 'end')));
+  await next;
+  assert.equal(session.read().status, 'end');
+  assert.deepEqual(times(session.read().bars), [9,10,11,12]);
+  await session.load({...feed, source:'different'}, true);
+  assert.equal(pending.length, 2);
+});
+
+test('HSI final reports consume at most one automatic page, including across quote refreshes', async () => {
+  const hsi = {...feed, instrument:{...feed.instrument,market:'hkf',id:'hkf:HSI',symbol:'HSI'}, interval:'1d'} as MarketData;
+  let requests = 0;
+  const session = createHistorySession(async () => Response.json({...page([9-requests++]),market:'hkf',symbol:'HSI',interval:'1d'}));
+  await session.load(hsi, true);
+  assert.equal(session.referencePending(hsi, session.read().bars.length), false);
+  await session.load({...hsi, candles:fill(11,3)}, true);
+  assert.equal(requests, 1);
+  await session.load({...hsi, candles:fill(11,3)});
+  assert.deepEqual(times(session.read().bars), [8,9,10,11,12,13]);
+});
+
+test('paging accepts signed epoch seconds including 1900 and the epoch itself', async () => {
+  const first = Date.UTC(1900,0,1)/1000;
+  const session = createHistorySession(async () => Response.json(page([first,-86400,0], 'end')));
+  await session.load(feed, true);
+  assert.deepEqual(times(session.read().bars), [first,-86400,0,10,11,12]);
+});
+
+test('an initial full snapshot makes no archive request and a new price basis can start a fresh reference window', async () => {
+  let requests = 0;
+  const session = createHistorySession(async () => { requests++; return Response.json(page([], 'end')); });
+  const large = {...feed, candles:fill(10, AUTO_HISTORY_TARGET)};
+  assert.equal(session.referencePending(large, large.candles.length), false);
+  await session.load(large, true);
+  assert.equal(requests, 0);
+  await session.load(feed, true);
+  assert.equal(requests, 1);
+  const adjusted = {...feed, candles:feed.candles.map(b=>({...b, close:10.5}))};
+  assert.equal(session.referencePending(adjusted, adjusted.candles.length), true);
+  await session.load(adjusted, true);
+  assert.equal(requests, 2);
+  assert.equal(session.referencePending(adjusted, adjusted.candles.length), false);
 });

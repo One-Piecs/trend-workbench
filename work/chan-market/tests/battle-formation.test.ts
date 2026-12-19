@@ -11,7 +11,7 @@ test('each fill has a stable formation, with different lanes, timings and squad 
   assert.ok(plans.some((p,i)=>i>0&&p.lane===plans[i-1].lane));
   const marks=plans.flatMap(p=>p.soldiers.map(man=>man.second));
   assert.ok(marks.includes(null)&&marks.some(second=>second!==null));
-  for(const tier of ['grenade','armor','artillery','air'] as const){
+  for(const tier of ['grenade','armor','artilleryAir','atomic','atomicHeavy'] as const){
     assert.equal(planReinforcements(12,'market/90',tier,false).soldiers.length,1);
   }
   for(let i=0;i<100;i++)assert.ok(planReinforcements(500,String(i),'infantry',true).soldiers.length<=3);

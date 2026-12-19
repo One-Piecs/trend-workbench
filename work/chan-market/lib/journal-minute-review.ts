@@ -37,6 +37,6 @@ export function reviewJournalMinuteOrder(record:ForecastRecord,input:ReviewInput
     const result=resolve(parent,buy,p.invalidationPrice,target.price);
     if(result.resolution==='same-minute')return {order:'same-minute'};
     if(result.resolution!=='minute')return {order:'unavailable'};
-    return {order:result.reason==='target2'?'target-first':'stop-first',minuteStart:result.availableAt-60};
+    return {order:result.reason==='target'?'target-first':'stop-first',minuteStart:result.availableAt-60};
   });
 }

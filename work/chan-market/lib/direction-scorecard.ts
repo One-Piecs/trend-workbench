@@ -1,3 +1,4 @@
+import {isHistoryTime} from './history-window.ts';
 import {forecastVersionKey} from './forecast-audit.ts';
 import {forecastBarStart} from './forecast-journal.ts';
 import {breakoutBarContinuity} from './breakout-vwap.ts';
@@ -5,11 +6,21 @@ import {candleAvailableAt} from './timeframe-context.ts';
 import type {ForecastDirection, MarketForecast} from './forecast-types.ts';
 import type {Candle, Market, MarketData, Interval} from './market-types.ts';
 
+// Older observations can still be pending when the desktop installation updates.
+// Retain their original fields for settlement and the stored audit row.
+interface LegacyPainLevel { price:number;intensity:number;distancePct:number }
+interface LegacyLiquidationSnapshot {
+  source:'CoinGlass'; window:'24h'; receivedAt:number;
+  heatmap?:{updatedAt:number;snapshotAt:number;referencePrice:number;zones:{low:number;high:number;price:number;intensity:number}[]};
+  pain?:{fetchedAt:number;referencePrice:number;above:LegacyPainLevel|null;below:LegacyPainLevel|null};
+}
+
 export const DIRECTION_HORIZON=12;
 export const SCORE_PROTOCOL='direction-forward-12-v1';
 export interface DirectionObservation {
   id:string; series:string; anchor:number; anchorClose:number; published:number;
   prediction:ForecastDirection; baseline:ForecastDirection|null;
+  liquidations?:LegacyLiquidationSnapshot;
 }
 export interface DirectionResult extends DirectionObservation {
   status:'matured'|'gap'; firstTime?:number; endTime?:number; open?:number; close?:number; outcome?:ForecastDirection;
@@ -19,6 +30,7 @@ export interface DirectionBook {
   version:string;lastAnchor:number;pending:DirectionObservation[];
   seen:number;matured:number;gap:number;abstained:number;calls:number;hits:number;pairs:number;pairedHits:number;baselineHits:number;
   separateThrough:number;separatePairs:number;winsOnly:number;lossesOnly:number;
+  liquidationComparison?:{pairs:number;originalHits:number;painHits:number};
 }
 const direction=(end:number,start:number):ForecastDirection=>end>start?'long':end<start?'short':'neutral';
 export function directionFeed(d:MarketData) {
@@ -38,9 +50,9 @@ export function prepareDirectionBars(data:MarketData,now:number) {
   const asOf=Date.parse(data.asOf)/1000;
   if(!Number.isFinite(now)||!Number.isFinite(asOf)||asOf>now+2)return null;
   const bars:Candle[]=[],positions=new Map<number,number>();
-  let previous=0,unfinished=false;
+  let previous=-Infinity,unfinished=false;
   for(const c of data.candles){
-    if(!Number.isSafeInteger(c.time)||c.time<=previous||![c.open,c.high,c.low,c.close].every(Number.isFinite)
+    if(!isHistoryTime(c.time)||c.time<=previous||![c.open,c.high,c.low,c.close].every(Number.isFinite)
       ||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close))return null;
     previous=c.time;
     if(c.closed!==true){unfinished=true;continue;}
@@ -51,7 +63,7 @@ export function prepareDirectionBars(data:MarketData,now:number) {
     positions.delete(bars.pop()!.time);
   }
   if(!bars.length)return null;
-  return {bars,positions,adjacent:breakoutBarContinuity(data.instrument.market,data.interval,data.source)};
+  return {bars,positions,adjacent:breakoutBarContinuity(data.instrument.market,data.interval,data.source,data.instrument.symbol)};
 }
 type Prepared=NonNullable<ReturnType<typeof prepareDirectionBars>>;
 
@@ -91,6 +103,12 @@ function tally(book:DirectionBook,row:DirectionResult) {
   book.calls++;
   const hit=Number(row.prediction===row.outcome);
   book.hits+=hit;
+  const pain=row.liquidations?.pain;
+  if(pain?.above&&pain.below&&pain.above.intensity!==pain.below.intensity){
+    const proxy=direction(pain.above.intensity,pain.below.intensity);
+    const previous=book.liquidationComparison??{pairs:0,originalHits:0,painHits:0};
+    book.liquidationComparison={pairs:previous.pairs+1,originalHits:previous.originalHits+hit,painHits:previous.painHits+Number(proxy===row.outcome)};
+  }
   if(!row.baseline||row.baseline==='neutral')return;
   const baseline=Number(row.baseline===row.outcome);
   book.pairs++;book.pairedHits+=hit;book.baselineHits+=baseline;

@@ -95,7 +95,9 @@ function findFractals(merged: MergedBar[]): InternalFractal[] {
     const [a,b,c]=[merged[i-1],merged[i],merged[i+1]];
     const top=b.high>a.high&&b.high>c.high&&b.low>a.low&&b.low>c.low;
     const bottom=b.high<a.high&&b.high<c.high&&b.low<a.low&&b.low<c.low;
-    if(top||bottom) out.push({...(top?b.highPoint:b.lowPoint),type:top?'top':'bottom',mergedIndex:i,confirmedAt:c.endIndex});
+    // The first non-containing bar on the right establishes the fractal.
+    // Further inclusions continue in the same direction and cannot undo it.
+    if(top||bottom) out.push({...(top?b.highPoint:b.lowPoint),type:top?'top':'bottom',mergedIndex:i,confirmedAt:c.startIndex});
   }
   return out;
 }
@@ -108,18 +110,21 @@ export function canFormPen(a: {type:'top'|'bottom';mergedIndex:number;index:numb
 
 function buildPens(fractals: InternalFractal[], mode:'new'|'old') {
   const pivots: InternalFractal[]=[];
+  const firstAccepted:number[]=[];
   for(const f of fractals) {
     const last=pivots[pivots.length-1];
-    if(!last) {pivots.push(f);continue;}
+    if(!last) {pivots.push(f);firstAccepted.push(f.confirmedAt);continue;}
     if(f.type===last.type) {
       if(f.type==='top'?f.price>=last.price:f.price<=last.price) pivots[pivots.length-1]=f;
-    } else if(canFormPen(last,f,mode)) pivots.push(f);
+    } else if(canFormPen(last,f,mode)) {pivots.push(f);firstAccepted.push(f.confirmedAt);}
   }
   const strokes: StructureLine[]=[];
   for(let i=1;i<pivots.length;i++) {
     const a=pivots[i-1],b=pivots[i];
     const confirmed=i<pivots.length-1;
-    strokes.push({from:{index:a.index,time:a.time,price:a.price},to:{index:b.index,time:b.time,price:b.price},direction:b.price>a.price?'up':'down',confirmed,confirmedAt:confirmed?pivots[i+1].confirmedAt:b.confirmedAt});
+    // Replacing the still-developing next pivot with a more extreme pivot
+    // does not move the date at which its predecessor first became locked.
+    strokes.push({from:{index:a.index,time:a.time,price:a.price},to:{index:b.index,time:b.time,price:b.price},direction:b.price>a.price?'up':'down',confirmed,confirmedAt:confirmed?firstAccepted[i+1]:b.confirmedAt});
   }
   return strokes;
 }
@@ -159,6 +164,8 @@ export function buildSegments(strokes: StructureLine[]): StructureLine[] {
   // cannot establish how a missing constituent connected to an earlier turn.
   const lines=confirmedRuns(strokes)[0]??[];
   const out:StructureLine[]=[];
+  const lineByStart=new Map(lines.map((line,index)=>[line.from.index,index]));
+  const reverseConfirmations=new Map<number,number>();
   let start=0;
   let bootstrapping=true;
   let first:{start:number;confirmedAt:number}|undefined;
@@ -171,6 +178,12 @@ export function buildSegments(strokes: StructureLine[]): StructureLine[] {
     out.push({from,to:extreme.to,direction:dir,confirmed:false,confirmedAt:lines[lines.length-1].confirmedAt,priceRange:constituentRange(lines,start,lines.indexOf(extreme)+1)});
   };
   while(bootstrapping||start+2<lines.length) {
+    // Every confirmation is at or after the end of its first pen. Once even
+    // that lower bound reaches the best date, later starts cannot win the tie.
+    if(bootstrapping&&first&&lines[start]?.to.index>=first.confirmedAt){
+      bootstrapping=false;
+      start=first.start;
+    }
     if(start+2>=lines.length) {
       bootstrapping=false;
       if(!first) {
@@ -196,48 +209,53 @@ export function buildSegments(strokes: StructureLine[]): StructureLine[] {
       start++;continue;
     }
     const dir=lines[start].direction;
-    const candidates:{end:number;known:number}[]=[];
+    let next:{end:number;known:number}|undefined;
+    const from=lines[start].from.price;
+    function consider(end:number,known:number){
+      if(next&&(known>next.known||known===next.known&&end>=next.end))return;
+      const to=lines[end].from.price;
+      if(dir==='up'?to<=from:to>=from)return;
+      for(let k=start;k<end;k++){
+        const range=bounds(lines[k]);
+        if(dir==='up'?range.high>to||(!out.length&&range.low<from):range.low<to||(!out.length&&range.high>from))return;
+      }
+      next={end,known};
+    }
     const fs:Feature[]=[];
     for(let j=start+1;j<lines.length;j+=2) {
+      // A strong first reverse pen needs a three-pen break. Check it when its
+      // third pen arrives, alongside ordinary feature-sequence confirmations.
+      if(j>=start+5&&(!next||j<=next.known)){
+        const first=lines[j-2],third=lines[j],prior=bounds(lines[j-4]);
+        const strong=dir==='up'?first.to.price<prior.low&&third.to.price<first.to.price:first.to.price>prior.high&&third.to.price>first.to.price;
+        if(strong){
+          const a=bounds(first),b=bounds(lines[j-1]),c=bounds(third);
+          if(Math.max(a.low,b.low,c.low)<=Math.min(a.high,b.high,c.high))consider(j-2,j);
+        }
+      }
       pushFeature(fs,asFeature(lines[j],j),dir);
       if(fs.length<3)continue;
-      const [a,b,c]=fs.slice(-3);
+      const a=fs[fs.length-3],b=fs[fs.length-2],c=fs[fs.length-1];
+      // Only the most recent feature can still merge. All future proposed
+      // pivots start at b or later, and their confirmations follow the pivot.
+      if(next&&b.startStroke>next.known)break;
       if(!isFeatureTurn(a,b,c,dir))continue;
       const pivot=dir==='up'?b.highPoint:b.lowPoint;
-      const end=lines.findIndex((line,k)=>k>start&&line.from.index===pivot.index);
-      if(end<start+3||(end-start)%2!==1)continue;
-      if(overlap(a,b))candidates.push({end,known:j});
+      const end=lineByStart.get(pivot.index);
+      if(end===undefined||end<start+3||(end-start)%2!==1)continue;
+      if(overlap(a,b))consider(end,j);
       else {
         const reverseDir=dir==='up'?'down':'up';
-        const known=reverseFeatureConfirm(lines,end,reverseDir);
-        if(known<0)continue;
+        let known=reverseConfirmations.get(end);
+        if(known===undefined){
+          known=reverseFeatureConfirm(lines,end,reverseDir);
+          reverseConfirmations.set(end,known);
+        }
+        if(known<0||next&&known>next.known)continue;
         const breached=lines.slice(end,known+1).some(x=>dir==='up'?Math.max(x.from.price,x.to.price)>pivot.price:Math.min(x.from.price,x.to.price)<pivot.price);
-        if(!breached)candidates.push({end,known});
+        if(!breached)consider(end,known);
       }
     }
-    // Lesson 71: a very large first reverse pen is not merged across the
-    // proposed turning boundary. Require a complete reverse three-pen break.
-    for(let end=start+3;end+2<lines.length;end+=2) {
-      const first=lines[end],third=lines[end+2],prior=lines[end-2];
-      if(first.direction===dir)continue;
-      const earlier=lines.slice(start,end).flatMap(x=>[x.from.price,x.to.price]);
-      if(dir==='up'?first.from.price<Math.max(...earlier):first.from.price>Math.min(...earlier))continue;
-      const strong=dir==='up'?first.to.price<bounds(prior).low&&third.to.price<first.to.price:first.to.price>bounds(prior).high&&third.to.price>first.to.price;
-      const reverse=lines.slice(end,end+3).map(bounds);
-      if(strong&&Math.max(...reverse.map(x=>x.low))<=Math.min(...reverse.map(x=>x.high)))candidates.push({end,known:end+2});
-    }
-    candidates.sort((a,b)=>a.known-b.known||a.end-b.end);
-    // A turn on the wrong side of the established start cannot close this
-    // segment. Keep its anchor instead of skipping a pen and creating a gap.
-    const next=candidates.find(candidate=>{
-      const from=lines[start].from.price,to=lines[candidate.end].from.price;
-      if(dir==='up'?to<=from:to>=from)return false;
-      // A local feature turn cannot replace an earlier, more extreme endpoint
-      // inside the same proposed segment (for example 118 with a later 117).
-      return lines.slice(start,candidate.end).every(line=>dir==='up'
-        ?bounds(line).high<=to&&(out.length>0||bounds(line).low>=from)
-        :bounds(line).low>=to&&(out.length>0||bounds(line).high<=from));
-    });
     if(bootstrapping) {
       // No preceding segment establishes the observation window's first
       // anchor. Compare when each valid turn became knowable, not merely its
@@ -278,8 +296,8 @@ export function buildCenters(segments:StructureLine[]) {
     centers.push({startIndex:lines[i].from.index,endIndex:lines[j-1].to.index,low,high,level:'线段中枢',status:broken?'broken':'active'});
     if(broken) {
       const retest=lines[j],b=bounds(retest);
-      if(b.low>high&&retest.direction==='down')signals.push({...retest.to,label:'类三买',side:'long',type:'third-buy-candidate',confirmed:false,reason:'已确认线段向上离开后，反向线段整体高于中枢上沿；尚未核实递归次级别走势，标为类三买候选。'});
-      if(b.high<low&&retest.direction==='up')signals.push({...retest.to,label:'类三卖',side:'short',type:'third-sell-candidate',confirmed:false,reason:'已确认线段向下离开后，反向线段整体低于中枢下沿；尚未核实递归次级别走势，标为类三卖候选。'});
+      if(b.low>high&&retest.direction==='down')signals.push({...retest.to,confirmedAt:retest.confirmedAt,label:'类三买',side:'long',type:'third-buy-candidate',confirmed:false,reason:'已确认线段向上离开后，反向线段整体高于中枢上沿；尚未核实递归次级别走势，标为类三买候选。'});
+      if(b.high<low&&retest.direction==='up')signals.push({...retest.to,confirmedAt:retest.confirmedAt,label:'类三卖',side:'short',type:'third-sell-candidate',confirmed:false,reason:'已确认线段向下离开后，反向线段整体低于中枢下沿；尚未核实递归次级别走势，标为类三卖候选。'});
       i=j;
     } else break;
   }
@@ -326,8 +344,11 @@ function core(bars:IndexedCandle[], mode:'new'|'old') {
  * after the feature match; horizons do not overlap, and the current tail is
  * never included in historical outcomes. These are descriptive frequencies. */
 export function historicalCalibration(candles:Candle[], options:{penMode?:'new'|'old';horizon?:number}={}) {
-  const {bars}=validClosed(candles),mode=options.penMode||'new',horizon=clamp(Math.round(Number.isFinite(options.horizon)?options.horizon!:12),1,48),threshold=0.002;
-  const current=core(bars,mode),target=current.state;
+  return calibrateBars(validClosed(candles).bars,options);
+}
+function calibrateBars(bars:IndexedCandle[],options:{penMode?:'new'|'old';horizon?:number},knownState?:number[]) {
+  const mode=options.penMode||'new',horizon=clamp(Math.round(Number.isFinite(options.horizon)?options.horizon!:12),1,48),threshold=0.002;
+  const target=knownState??core(bars,mode).state;
   let up=0,down=0,flat=0;
   const records:{index:number;targetIndex:number;state:number[];return:number}[]=[];
   for(let i=59;i+horizon<bars.length;i+=horizon) {
@@ -353,21 +374,73 @@ export function historicalCalibration(candles:Candle[], options:{penMode?:'new'|
     asOf:bars.length?new Date(bars[bars.length-1].time*1000).toISOString():''},records,currentState:target};
 }
 
-function addDivergenceSignals(bars:IndexedCandle[], structure:ReturnType<typeof core>) {
-  const lines=structure.segments.filter(x=>x.confirmed);
-  for(let i=2;i<lines.length;i++) {
-    const prev=lines[i-2],now=lines[i];
-    if(prev.direction!==now.direction)continue;
-    const extreme=now.direction==='up'?now.to.price>prev.to.price:now.to.price<prev.to.price;
-    if(!extreme)continue;
-    const area=(line:StructureLine)=>bars.reduce((sum,b,j)=>sum+(b.index>=line.from.index&&b.index<=line.to.index?Math.abs(structure.macd[j].hist):0),0);
-    const before=area(prev),after=area(now);
-    if(before<=0||after>=before*0.85)continue;
-    const related=structure.centers.filter(x=>x.startIndex>=prev.from.index&&x.endIndex<=now.to.index);
-    const trending=related.length>=2&&related.slice(1).every((c,j)=>now.direction==='up'?c.low>related[j].high:c.high<related[j].low);
-    structure.signals.push({...now.to,label:trending?(now.direction==='up'?'顶背驰信号':'底背驰信号'):(now.direction==='up'?'顶部力度减弱':'底部力度减弱'),side:now.direction==='up'?'short':'long',type:trending?'trend-divergence-candidate':'range-divergence-candidate',confirmed:false,
-      reason:`同向线段创新${now.direction==='up'?'高':'低'}，MACD绝对柱面积低于前同向段；${trending?'有两个同向中枢候选背景':'未满足完整趋势背景，按盘整力度减弱观察'}。仅为背驰候选，需核对递归级别和实际比较段。`});
+/** A directional comparison uses the MACD bars of the entry and exit legs
+ * themselves. A missing row cannot stand in for zero momentum. */
+export function historicalPointCandidates(segments:StructureLine[],histogram:{index:number;hist:number}[]):Signal[] {
+  const byIndex=new Map(histogram.map(row=>[row.index,row.hist]));
+  const latest=histogram.at(-1)?.index??-1;
+  const output:Signal[]=[];
+  function area(line:StructureLine,directional:boolean){
+    let sum=0;
+    const first=directional?line.from.index+1:line.from.index;
+    for(let j=first;j<=line.to.index;j++){
+      const hist=byIndex.get(j);
+      if(hist===undefined||!Number.isFinite(hist))return NaN;
+      sum+=directional?Math.max(0,line.direction==='up'?hist:-hist):Math.abs(hist);
+    }
+    return sum;
   }
+  for(const lines of confirmedRuns(segments.map(line=>line.confirmedAt<=latest?line:{...line,confirmed:false}))){
+    const centers=buildCenters(lines).centers;
+    const startOf=new Map(lines.map((line,i)=>[line.from.index,i]));
+    const firstAt=new Set<number>();
+    for(let c=1;c<centers.length;c++){
+      const prior=centers[c-1],center=centers[c];
+      const start=startOf.get(center.startIndex)!;
+      const entry=lines[start-1];
+      const buy=center.high<prior.low;
+      if(!entry||(!buy&&center.low<=prior.high)||entry.direction!==(buy?'down':'up')
+        ||!overlap(bounds(entry),prior)||!overlap(bounds(entry),center))continue;
+      const entryArea=area(entry,true);
+      if(!(entryArea>0))continue;
+      // Only the original three-segment seed must already exist. Later center
+      // extensions may lengthen this loop, but cannot reclassify its past.
+      let extreme=buy?Infinity:-Infinity;
+      for(let i=start;i<lines.length&&lines[i].to.index<=center.endIndex;i++){
+        const line=lines[i],range=bounds(line);
+        const price=buy?range.low:range.high;
+        const newExtreme=buy?price<extreme&&price<bounds(entry).low:price>extreme&&price>bounds(entry).high;
+        extreme=buy?Math.min(extreme,price):Math.max(extreme,price);
+        if(i<start+3||line.direction!==entry.direction||price!==line.to.price||!newExtreme
+          ||(buy?price>=center.low:price<=center.high))continue;
+        const departure=area(line,true);
+        if(!(departure>0&&departure<entryArea*0.85))continue;
+        const side=buy?'long':'short';
+        const firstKnown=lines.slice(0,i+1).reduce((known,s)=>Math.max(known,s.confirmedAt),0);
+        firstAt.add(line.to.index);
+        output.push({...line.to,side,label:buy?'候选一买':'候选一卖',type:buy?'first-buy-candidate':'first-sell-candidate',confirmed:false,confirmedAt:firstKnown,
+          reason:buy?'两个线段中枢依次下移。离开后一个中枢的下行段创新低，同向 MACD 柱面积低于进入段的 85%。':'两个线段中枢依次上移。离开后一个中枢的上行段创新高，同向 MACD 柱面积低于进入段的 85%。'});
+        const reversal=lines[i+1],retest=lines[i+2];
+        if(reversal&&retest&&reversal.direction!==line.direction&&retest.direction===line.direction
+          &&(buy?bounds(reversal).low>=price&&bounds(retest).low>price&&retest.to.price===bounds(retest).low
+                 :bounds(reversal).high<=price&&bounds(retest).high<price&&retest.to.price===bounds(retest).high)){
+          output.push({...retest.to,side,label:buy?'候选二买':'候选二卖',type:buy?'second-buy-candidate':'second-sell-candidate',confirmed:false,
+            confirmedAt:Math.max(firstKnown,reversal.confirmedAt,retest.confirmedAt),
+            reason:buy?'一买候选后的首个反弹段与首个回落段均已确认，回落全过程高于一买低点。':'一卖候选后的首个下跌段与首个反抽段均已确认，反抽全过程低于一卖高点。'});
+        }
+        break; // At most one first point and its immediate retest per center.
+      }
+    }
+    for(let i=2;i<lines.length;i++){
+      const prev=lines[i-2],line=lines[i],buy=line.direction==='down';
+      if(firstAt.has(line.to.index)||(buy?line.to.price>=prev.to.price:line.to.price<=prev.to.price))continue;
+      const before=area(prev,false),after=area(line,false);
+      if(!(before>0&&after<before*0.85))continue;
+      output.push({...line.to,label:buy?'底部力度减弱':'顶部力度减弱',side:buy?'long':'short',type:'range-divergence-candidate',confirmed:false,
+        confirmedAt:Math.max(line.confirmedAt,prev.confirmedAt),reason:'同向线段创新极值，MACD 绝对柱面积低于前同向段的 85%，作为力度减弱观察。'});
+    }
+  }
+  return output;
 }
 const format=(n:number)=>Number(n.toPrecision(6)).toLocaleString('en-US',{maximumFractionDigits:8});
 /** Two future observation boundaries. They are derived from the visible prefix,
@@ -454,14 +527,24 @@ function scenarios(bars:IndexedCandle[], structure:ReturnType<typeof core>):Scen
   ];
 }
 
-export interface AnalysisOptions { penMode?:'new'|'old'; horizon?:number; planSession?:TradePlanSession; context?:ConfluenceContext; skipCalibration?:boolean; skipTradePlans?:boolean }
+export function chanRuleVersion(mode:'new'|'old'):string {
+  return `chan-experimental-1.6 · ${mode==='new'?'2007-09-18新笔':'第62课旧笔'} · 仅已收盘K线`;
+}
+export interface AnalysisOptions { penMode?:'new'|'old'; horizon?:number; planSession?:TradePlanSession; context?:ConfluenceContext; skipCalibration?:boolean; calibrationLimit?:number; skipTradePlans?:boolean }
 export function analyze(candles:Candle[], options:AnalysisOptions={}):Analysis {
   const market=options.context?.market;
   const start=positiveRunStart(candles,market,bar=>bar.closed!==false);
   const mode=options.penMode||'new',{bars,invalid}=validClosed(candles,start),s=core(bars,mode);
-  addDivergenceSignals(bars,s);
+  s.signals.push(...historicalPointCandidates(s.segments,bars.map((b,i)=>({index:b.index,hist:s.macd[i].hist}))));
   // Validation can skip the descriptive histogram without altering any plan.
-  const {calibration}=historicalCalibration(options.skipCalibration?[]:start?candles.slice(start):candles,options);
+  const limit=options.calibrationLimit;
+  const limited=!options.skipCalibration&&limit!==undefined&&Number.isSafeInteger(limit)&&limit>0;
+  const sampleBars=options.skipCalibration?[]:limited&&bars.length>limit?bars.slice(-limit):bars;
+  const calibration:Analysis['calibration']=calibrateBars(sampleBars,options,sampleBars===bars?s.state:undefined).calibration;
+  if(limited){
+    calibration.windowBars=sampleBars.length;
+    calibration.method=`统计窗口为最近 ${sampleBars.length} 根有效已收盘K线。${calibration.method}`;
+  }
   if(options.skipCalibration)calibration.method='已跳过历史频率计算；仅用于逐时评估';
   // Forward-outlook mode retains imported legacy records only. It does not
   // create or advance simulated entries while calculating current structure.
@@ -477,7 +560,7 @@ export function analyze(candles:Candle[], options:AnalysisOptions={}):Analysis {
   }):undefined;
   const warnings=[
     '线段为实验性特征序列实现（含有缺口/无缺口及强反向破坏）；复杂包含、古怪线段仍需人工核图，不宣称原典全规则唯一分解。',
-    '中枢为已确认线段构成的最小层结构；尚未实现完整递归级别与跨周期区间套。类三买/卖及背驰均标为候选。',
+    '中枢按已确认线段识别。一、二类和类三买卖点均为本级候选，力度减弱单独标注；完整递归级别与跨周期区间套仍需人工核对。',
     '多空比例是透明权重形成的结构评分，不是胜率、仓位建议或可执行交易概率；未来虚线仅展示条件情景。',
     '历史频率按未来固定根数收盘收益分类（±0.2%），不含手续费、滑点和实际交易约束；不等于策略收益。'
   ];
@@ -488,5 +571,5 @@ export function analyze(candles:Candle[], options:AnalysisOptions={}):Analysis {
   if(candles.some(x=>x.closed===false))warnings.push('当前未收盘K线仅供价格展示，已排除出结构、评分与历史统计。');
   if(invalid)warnings.push(`已排除 ${invalid} 根无效、重复或乱序K线；检查数据来源。`);
   if(s.strokes.length<3)warnings.push('当前窗口有效笔不足；可增加历史范围或切换周期。');
-  return {input:confluence?.input,fractals:s.fractals.map(f=>({index:f.index,time:f.time,price:f.price,type:f.type,confirmedAt:f.confirmedAt})),strokes:s.strokes,segments:s.segments,centers:s.centers,signals:s.signals.sort((a,b)=>a.index-b.index),macd:s.macd,scenarios:scenarios(bars,s),tradeSetups:tradeSetups(bars,s),tradePlans,planSession,decision,confluence,bias:s.bias,calibration,warnings,ruleVersion:`chan-experimental-1.5 · ${mode==='new'?'2007-09-18新笔':'第62课旧笔'} · 仅已收盘K线`};
+  return {input:confluence?.input,fractals:s.fractals.map(f=>({index:f.index,time:f.time,price:f.price,type:f.type,confirmedAt:f.confirmedAt})),strokes:s.strokes,segments:s.segments,centers:s.centers,signals:s.signals.sort((a,b)=>a.index-b.index),macd:s.macd,scenarios:scenarios(bars,s),tradeSetups:tradeSetups(bars,s),tradePlans,planSession,decision,confluence,bias:s.bias,calibration,warnings,ruleVersion:chanRuleVersion(mode)};
 }

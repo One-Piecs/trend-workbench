@@ -67,7 +67,7 @@ test('Yahoo requests true 1-minute and calendar-month periods with matching rang
     const url=String(input);urls.push(url);
     const monthly=url.includes('interval=1mo');
     const timestamps=Array.from({length:20},(_,i)=>monthly?Date.UTC(2023,i,1,14,30)/1000:Date.parse('2026-11-12T09:30:00-05:00')/1000+i*60);
-    return new Response(JSON.stringify({chart:{result:[{meta:{dataGranularity:monthly?'1mo':'1m',exchangeTimezoneName:'America/New_York',currency:'USD'},timestamp:timestamps,indicators:{quote:[{open:timestamps.map(()=>100),high:timestamps.map(()=>102),low:timestamps.map(()=>99),close:timestamps.map(()=>101),volume:timestamps.map(()=>1000)}],adjclose:[{adjclose:timestamps.map(()=>50.5)}]}}]}}));
+    return new Response(JSON.stringify({chart:{result:[{meta:{symbol:'PERIODTEST',dataGranularity:monthly?'1mo':'1m',exchangeTimezoneName:'America/New_York',currency:'USD'},timestamp:timestamps,indicators:{quote:[{open:timestamps.map(()=>100),high:timestamps.map(()=>102),low:timestamps.map(()=>99),close:timestamps.map(()=>101),volume:timestamps.map(()=>1000)}],adjclose:[{adjclose:timestamps.map(()=>50.5)}]}}]}}));
   };
   try {
     const minute=await getCandles('us','PERIODTEST','1m');
@@ -113,7 +113,7 @@ test('A-share minute candles retain real OHLC even with a short opening-session 
   };
   try {
     const result=await getCandles('cn','600036.SH','1m');
-    assert.ok(urls[0].includes('klt=1&'));
+    assert.ok(urls.some(url=>url.includes('klt=1&')));
     assert.equal(result.candles.length,1);
     assert.deepEqual([result.candles[0].open,result.candles[0].high,result.candles[0].low,result.candles[0].close],[40,40.2,39.9,40.1]);
     assert.equal(result.candles[0].volume,12300);

@@ -108,7 +108,7 @@ test('US adapter requests deeper hourly history, returns true 4H and explicit sh
   globalThis.fetch = async input => {
     const url=String(input);urls.push(url);
     if(!url.includes('yahoo'))return new Response('Independent backup unavailable',{status:503});
-    return new Response(JSON.stringify({chart:{result:[{meta:{dataGranularity:'60m',exchangeTimezoneName:'America/New_York'},timestamp:rows.map(c=>c.time),indicators:{quote:[{open:rows.map(c=>c.open),high:rows.map(c=>c.high),low:rows.map(c=>c.low),close:rows.map(c=>c.close),volume:rows.map(c=>c.volume)}]}}]}}));
+    return new Response(JSON.stringify({chart:{result:[{meta:{symbol:'FOURHOURTEST',dataGranularity:'60m',exchangeTimezoneName:'America/New_York'},timestamp:rows.map(c=>c.time),indicators:{quote:[{open:rows.map(c=>c.open),high:rows.map(c=>c.high),low:rows.map(c=>c.low),close:rows.map(c=>c.close),volume:rows.map(c=>c.volume)}]}}]}}));
   };
   try {
     const data = await getCandles('us','FOURHOURTEST','4h',100);

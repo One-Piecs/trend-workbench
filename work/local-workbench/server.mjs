@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { fork } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, resolve, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,15 +28,48 @@ const publicRoot=resolve(appRoot,'public');
 // release identity from files that were replaced while it was running.
 const buildId='unpackaged';
 const portIndex=process.argv.indexOf('--port');
-const requestedPort=portIndex<0?43127:Number(process.argv[portIndex+1]);
+const requestedPort=portIndex<0?43137:Number(process.argv[portIndex+1]);
 if(!Number.isInteger(requestedPort)||(requestedPort!==0&&requestedPort<1024)||requestedPort>65535)throw new Error('Invalid local port');
 let port,origin;
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.ico':'image/x-icon','.png':'image/png','.json':'application/json; charset=utf-8','.wav':'audio/wav','.txt':'text/plain; charset=utf-8'};
 const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const windows=new Set();
 const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
+// Only the child knows the radar's data directory. The workbench receives a
+// loopback port over IPC, never a secret, profile or provider response.
+let radar;
+function openRadar(){
+  if(radar)return radar.ready;
+  const env={TREND_RADAR_PARENT_ORIGIN:origin};
+  for(const [key,value] of Object.entries(process.env)){
+    if(/^(?:HOME|USERPROFILE|LOCALAPPDATA|SystemRoot|PATH|TEMP|TMP|TMPDIR|LANG|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i.test(key))env[key]=value;
+  }
+  const child=fork(resolve(appRoot,'meme-radar/src/main.mjs'),[],{
+    cwd:appRoot,env,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc']
+  });
+  const ready=new Promise((accept,reject)=>{
+    const failed=()=>{
+      clearTimeout(timer);
+      if(radar?.child===child)radar=undefined;
+      reject(new Error('Meme 雷达启动失败，请重试。'));
+    };
+    const timer=setTimeout(()=>{failed();child.kill();},15000);
+    child.once('exit',failed);
+    child.once('error',failed);
+    child.once('message',message=>{
+      if(!Number.isInteger(message?.port)||message.port<1024||message.port>65535){
+        failed();child.kill();return;
+      }
+      clearTimeout(timer);
+      accept({origin:'http://127.0.0.1:'+message.port});
+    });
+  });
+  radar={child,ready};
+  return ready;
+}
 let exitTimer;
 function shutdown(){
+  if(radar?.child.connected)radar.child.disconnect();
   console.log('No workbench windows remain. Stopping local service.');
   for(const window of windows)window.end();
   server.closeAllConnections();
@@ -65,6 +99,13 @@ const server=http.createServer(async(req,res)=>{
       const heartbeat=setInterval(()=>res.write(': keepalive\n\n'),15000);
       res.on('close',()=>{clearInterval(heartbeat);windows.delete(res);if(!windows.size)scheduleExit(5000);});
       return;
+    }
+    if(url.pathname==='/api/meme-radar'){
+      if(req.method!=='GET'||!windows.size||req.headers.host!=='127.0.0.1:'+port||
+        (req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')){
+        return json(res,403,{error:'请在工作台内打开 Meme 雷达。'});
+      }
+      return json(res,200,await openRadar());
     }
     if(url.pathname==='/api/search'){
       const q=url.searchParams.get('q')||'';

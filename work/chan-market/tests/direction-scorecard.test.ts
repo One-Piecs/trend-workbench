@@ -68,6 +68,29 @@ test('a flat 12-bar baseline is excluded from the matched directional comparison
   assert.equal(settled.hits,1);
   assert.equal(settled.pairs,0);
 });
+
+test('legacy pending observations carry their original snapshots and mature once alongside new calls',()=>{
+  const d=data(80);
+  const book=run(d,{...forecast(d),direction:'long'})!.book;
+  assert.ok(!Object.hasOwn(book.pending[0],'liquidations'));
+  const ms=Date.parse(d.asOf);
+  const legacy={source:'CoinGlass' as const,window:'24h' as const,receivedAt:ms,
+    heatmap:{snapshotAt:ms-300_000,updatedAt:ms-2000,referencePrice:175,zones:[{price:170,low:168,high:172,intensity:4}]},
+    pain:{fetchedAt:ms-400,referencePrice:175,above:{price:180,intensity:7,distancePct:2.86},below:{price:169,intensity:9,distancePct:-3.43}}};
+  // This is the structured clone that an existing v1 IndexedDB store can return.
+  const stored:DirectionBook=structuredClone({...book,pending:[{...book.pending[0],liquidations:legacy}],
+    liquidationComparison:{pairs:4,originalHits:2,painHits:3}});
+  assert.equal(run(data(91),null,stored),null);
+  const next=data(92);
+  const result=run(next,forecast(next),stored)!;
+  assert.deepEqual(result.rows[0].liquidations,legacy);
+  assert.equal(result.book.pending.length,1);
+  assert.ok(!Object.hasOwn(result.book.pending[0],'liquidations'));
+  assert.deepEqual(result.book.liquidationComparison,{pairs:5,originalHits:3,painHits:3});
+  assert.equal(run(next,null,result.book),null);
+  const newer=run(data(104),null,result.book)!;
+  assert.deepEqual(newer.book.liquidationComparison,result.book.liquidationComparison);
+});
 test('same-sample comparison, non-overlapping reference interval and isolation by engine/source',()=>{
   const d=data(80),f=forecast(d);
   let b=run(d,{...f,direction:'short'})!.book;

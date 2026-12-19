@@ -8,6 +8,10 @@ test('market-specific larger periods avoid A-share daily/4H duplicate evidence',
   assert.equal(higherInterval('cn','1h'),'1d');assert.equal(higherInterval('cn','4h'),'1w');
   assert.equal(higherInterval('us','1h'),'4h');assert.equal(higherInterval('crypto','4h'),'1d');
   assert.equal(higherInterval('crypto','1M'),null);
+  assert.equal(higherInterval('hkf','1d'),null);
+  assert.equal(higherInterval('cnf','30m'),'4h');
+  assert.equal(higherInterval('usf','4h'),'1d');
+  assert.equal(higherInterval('perp','1h'),'4h');
 });
 test('crypto start-labelled and calendar-month availability excludes incomplete larger bars',()=>{
   assert.equal(candleAvailableAt(at('2026-11-13T00:00Z'),'crypto','4h'),epoch('2026-11-13T04:00Z'));

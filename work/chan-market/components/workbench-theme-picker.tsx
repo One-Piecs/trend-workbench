@@ -33,9 +33,13 @@ function ThemePreview({theme}: {theme: WorkbenchTheme}) {
   return <span className="workbench-theme-preview" style={colors} aria-hidden="true"><i/><i/><i/><i/><i/></span>;
 }
 
+export function useWorkbenchTheme(){
+  return useSyncExternalStore(subscribe, getTheme, getDefault);
+}
+
 export default function WorkbenchThemePicker() {
   const {language,t} = useLanguage();
-  const selected = useSyncExternalStore(subscribe, getTheme, getDefault);
+  const selected = useWorkbenchTheme();
   const [opening,setOpening] = useState<'selected'|'first'|'last'|null>(null);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -105,7 +109,7 @@ export default function WorkbenchThemePicker() {
     {opening&&<div ref={menu} id={id} role="menu" aria-label={t('界面主题','Appearance themes')} className="workbench-theme-menu" onKeyDown={navigate}>
       {workbenchThemes.map(theme=><button key={theme.id} type="button" role="menuitemradio" tabIndex={-1}
         data-theme-id={theme.id} aria-checked={selected===theme.id} className="workbench-theme-option" onClick={()=>choose(theme)}>
-        <ThemePreview theme={theme}/><span>{theme[language]}</span>{selected===theme.id&&<Check size={17} strokeWidth={2.4} aria-hidden="true"/>}
+        <ThemePreview theme={theme}/><span>{theme[language]}{theme.id==='aurora'&&<small className="aurora-tag">{t('动态','Motion')}</small>}</span>{selected===theme.id&&<Check size={17} strokeWidth={2.4} aria-hidden="true"/>}
       </button>)}
     </div>}
   </div>;

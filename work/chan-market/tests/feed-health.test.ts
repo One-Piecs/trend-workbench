@@ -6,6 +6,18 @@ const ms=(s:string)=>Date.parse(s);
 function data(now:string,last:string,market:Market='crypto',interval:Interval='1m',source=market==='crypto'?'Binance':market==='cn'?'东方财富':'Yahoo Finance'):MarketData {
   return {instrument:{id:`${market}:TEST`,market,symbol:'TEST',name:'Test',exchange:'Test',currency:'USD'},interval,source,asOf:now,adjustment:'none',delayNotice:'',warnings:[],availableIntervals:[interval],candles:[{time:ms(last)/1000,open:100,high:101,low:99,close:100,volume:1,closed:false}]};
 }
+test('HK futures reports retain their date and never arm intraday alerts',()=>{
+  const now='2026-11-25T10:00:30Z';
+  const report=data(now,'2026-11-23T16:00:00Z','hkf','1d','香港交易所 · HSI 近月最终日报');
+  const health=getFeedHealth(report,{nowMs:ms(now),lastSuccessAtMs:ms(now)});
+  assert.equal(health.allowSignals,false);
+  assert.match(health.detail,/2026-11-24/);
+});
+test('perpetual fallback is assessed by the timestamp of its own market',()=>{
+  const now='2026-11-25T10:00:30Z';
+  const response=data(now,'2026-11-25T10:00:00Z','perp','1m','USDⓈ-M 永续成交行情 · BTCUSDT');
+  assert.equal(getFeedHealth(response,{nowMs:ms(now),lastSuccessAtMs:ms(now)}).state,'fresh');
+});
 test('fetch success cannot make old crypto bars current',()=>{
   const now='2026-11-13T10:00:30Z';
   assert.equal(getFeedHealth(data(now,'2026-11-13T10:00:00Z'),{nowMs:ms(now),lastSuccessAtMs:ms(now)}).state,'fresh');

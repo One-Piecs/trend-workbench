@@ -1,6 +1,5 @@
 /** Original arcade battlefield art. All world coordinates are CSS pixels, with units anchored at their feet. */
-import type {BattleTier} from './battle-deployment';
-export type ArmyKind = BattleTier;
+export type ArmyKind = 'infantry'|'grenade'|'armor'|'artillery'|'air';
 export type ArmySide = 'buy' | 'sell';
 export const ARMY_PROJECTILE_TRAVEL:Readonly<Record<ArmyKind,number>>={infantry:.40,grenade:.64,armor:.59,artillery:.68,air:.59};
 
@@ -320,6 +319,128 @@ function grenade(ctx:Brush,x:number,y:number,angle:number,scale:number,signal:st
   line(ctx,ink,2.5,[-1.7,-7.4,2.7,-7.5,5.9,-1.6]);
   line(ctx,'#dcd2b1',1.4,[-1.7,-7.4,2.7,-7.5,5.9,-1.6]);ctx.restore();
 }
+
+// A small painted atlas lets overlapping blasts reuse their illuminated cloud
+// lobes without constructing a radial gradient for every particle on every frame.
+const billows=new Map<'ember'|'smoke',HTMLCanvasElement>();
+function smokeNoise(x:number,y:number){
+  const ix=Math.floor(x),iy=Math.floor(y);
+  const hash=(a:number,b:number)=>{
+    const n=Math.imul(a,1597334677)^Math.imul(b,3812015801);
+    return (Math.imul(n^(n>>>16),2246822519)>>>0)/4294967296;
+  };
+  const smooth=(n:number)=>n*n*(3-2*n);
+  const sx=smooth(x-ix),sy=smooth(y-iy);
+  return (hash(ix,iy)*(1-sx)+hash(ix+1,iy)*sx)*(1-sy)+(hash(ix,iy+1)*(1-sx)+hash(ix+1,iy+1)*sx)*sy;
+}
+function billow(ctx:Brush,tone:'ember'|'smoke',x:number,y:number,rx:number,ry:number) {
+  let sprite=billows.get(tone);
+  if(!sprite){
+    sprite=document.createElement('canvas');sprite.width=sprite.height=96;
+    const b=sprite.getContext('2d');
+    if(!b)return;
+    const palette=tone==='ember'?[[94,45,39],[219,78,34],[255,164,53],[255,242,155]]:
+      [[53,53,64],[99,73,72],[157,105,77],[224,162,98]];
+    const pixels=b.createImageData(96,96);
+    for(let py=0;py<96;py++)for(let px=0;px<96;px++){
+      const xx=(px-47.5)/48,yy=(py-47.5)/48;
+      const grain=.56*smokeNoise(xx*4+5,yy*4+3)+.29*smokeNoise(xx*9,yy*9)+.15*smokeNoise(xx*21,yy*21);
+      const body=1-Math.hypot(xx,yy)*1.12+(grain-.5)*.58;
+      const light=Math.min(.999,Math.max(0,.14+.52*body+1.48*(grain-.35)-yy*.12))*3;
+      const k=Math.floor(light),f=light-k,i=(py*96+px)*4;
+      for(let ch=0;ch<3;ch++)pixels.data[i+ch]=palette[k][ch]*(1-f)+palette[k+1][ch]*f;
+      pixels.data[i+3]=255*Math.min(1,Math.max(0,body*5.5));
+    }
+    b.putImageData(pixels,0,0);
+    billows.set(tone,sprite);
+  }
+  ctx.drawImage(sprite,x-rx,y-ry,rx*2,ry*2);
+}
+
+export const ATOMIC_LANDING_PHASE=.35;
+export function drawAtomicStrike(ctx:Brush,side:ArmySide,targetX:number,floor:number,progress:number,w:number,h:number,giant:boolean){
+  const dir=side==='buy'?1:-1;
+  const radius=Math.min(w*(giant?.235:.145),h*(giant?.31:.18),floor*(giant?.46:.42));
+  const signal=colors[side].signal;
+  ctx.save();
+  if(progress<ATOMIC_LANDING_PHASE){
+    const fall=progress/ATOMIC_LANDING_PHASE;
+    const startX=targetX-dir*w*.12,startY=h*.09;
+    const x=startX+(targetX-startX)*fall,y=startY+(floor-startY)*fall*fall;
+    const s=Math.max(.8,Math.min(1.5,w/670))*(giant?1.45:1.05);
+    for(let i=3;i>0;i--){
+      const q=Math.max(0,fall-i*.045);
+      oval(ctx,'#ffc67964',startX+(targetX-startX)*q,startY+(floor-startY)*q*q,2*s,3*s);
+    }
+    ctx.translate(x,y);ctx.rotate(Math.atan2(2*fall*(floor-startY),targetX-startX));ctx.scale(s,s);
+    art(ctx,'M-13 -6 L-7 -3 Q0 -7 8 -4.5 Q17 0 8 4.5 Q0 7 -7 3 L-13 6 L-10 0Z',
+      wash(ctx,-6,12,'#ffe2a1','#c78451','#554353'),ink,1.4);
+    line(ctx,signal,2.5,[3,-4.6,3,4.6]);ctx.restore();return;
+  }
+  const p=(progress-ATOMIC_LANDING_PHASE)/(1-ATOMIC_LANDING_PHASE);
+  const grow=1-(1-p)**3;
+  ctx.translate(targetX,floor);ctx.scale(radius,radius);
+  const crownY=-(.16+1.3*grow);
+  // Each ring expands once. The additional crests on a large blast trail the
+  // first, instead of flashing the canvas or shaking the price readouts.
+  for(let i=0;i<(giant?3:1);i++){
+    const q=(p-i*.11)/(1-i*.11);
+    if(q<0)continue;
+    const width=.14+1.9*(1-(1-q)**2);
+    ctx.save();ctx.globalAlpha*=1-q;ctx.strokeStyle=i===0?'#ffe7a0':'#ffc16b';
+    ctx.lineWidth=.012+(1-q)*.027;ctx.beginPath();ctx.ellipse(0,0,width,width*.21,0,0,Math.PI*2);ctx.stroke();ctx.restore();
+  }
+  const plume=Math.min(1,.18+grow*1.07);
+  const drift=dir*p*.055;
+  for(let i=0;i<7;i++){
+    const n=i/6,roll=Math.sin(i*1.9+p*2);
+    const r=(.13+.11*Math.abs(2*n-1))*plume;
+    billow(ctx,i%3===0?'ember':'smoke',n*drift+roll*.05*grow,n*crownY,r*1.18,r*1.45);
+  }
+  const extent=(giant?1.08:1)*plume;
+  // Backlit scallops create a single recognizable crown; the giant variant
+  // also throws a low collar of smoke and a second shelf of fire below it.
+  if(giant){
+    for(let i=-3;i<=3;i++)
+      billow(ctx,'smoke',i*.19*grow,crownY*.53+Math.abs(i)*.018,.29*plume,.14*plume);
+  }
+  for(let i=-3;i<=3;i++){
+    const n=i/3, lift=(1-n*n)*.26*plume;
+    billow(ctx,'smoke',drift+n*.72*extent,crownY-lift+Math.sin(i*3.4)*.046*plume,
+      extent*(.37+.055*Math.sin(i*1.7+1)),plume*(.35+.045*Math.cos(i*1.9)));
+  }
+  for(let i=-2;i<=2;i++){
+    const n=i/2;
+    billow(ctx,'ember',drift+n*.57*extent,crownY+.09*plume-Math.cos(n*1.6)*.09*plume,
+      extent*.27,plume*(.19+.055*Math.sin(i*1.7+p*3)));
+  }
+  for(let i=-2;i<=2;i++){
+    const edge=Math.abs(i)/2;
+    billow(ctx,edge===1?'smoke':'ember',i*.26*grow,(-.055+.035*Math.sin(i*2.4))*plume,
+      (.3+.07*edge)*plume,.12+.06*grow);
+  }
+  // A local pool of light fades with the fireball. Sparks arc at different
+  // speeds and darken as they fall back into the ground haze.
+  const heat=(1-p)**2,core=.12+.59*heat;
+  const glow=ctx.createRadialGradient(0,0,0,0,0,core);
+  glow.addColorStop(0,'#fff9bd');glow.addColorStop(.14,'#ffe578e0');
+  glow.addColorStop(.45,'#ff923a85');glow.addColorStop(1,'#ff772700');
+  ctx.save();ctx.scale(1,.71);ctx.fillStyle=glow;ctx.fillRect(-core,-core,2*core,2*core);ctx.restore();
+  const sparks=giant?19:9;
+  for(let i=0;i<sparks;i++){
+    const flight=p-.013*(i%5);
+    if(flight<=0)continue;
+    const theta=Math.PI*(.09+.82*((i*7)%sparks)/(sparks-1));
+    const speed=(2.1+.38*Math.cos(i*7.2))*(giant?1.27:1),length=Math.min(.048,flight);
+    const x=Math.cos(theta)*speed,y=Math.sin(theta)*speed;
+    const headY=-y*flight+flight*flight*1.42,trail=flight-length;
+    if(headY>.03)continue;
+    line(ctx,i%3===0?'#ffd77c':'#ffc067',.011+.007*(i%3),
+      [x*trail,-y*trail+trail*trail*1.42,x*flight,headY]);
+  }
+  ctx.restore();
+}
+
 export function drawArmyFire(ctx:Brush,x1:number,y1:number,x2:number,y2:number,side:ArmySide,kind:ArmyKind,progress:number,scale=1,second:number|null=.22) {
   if(progress<0||progress>=1)return;
   const color=colors[side].signal,travel=ARMY_PROJECTILE_TRAVEL[kind];

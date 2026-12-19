@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FORECAST_MODEL_VERSION} from '../lib/forecast.ts';
+import {FORECAST_MODEL_VERSION,FORECAST_PARAMETER_VERSION} from '../lib/forecast.ts';
+import {chanRuleVersion} from '../lib/chan.ts';
 import {createForecastValidationLoader,parseForecastValidationReport} from '../lib/forecast-validation-report.ts';
 
-const fixture=()=>({generatedAt:'2026-11-18T03:27:45.688Z',modelVersions:[FORECAST_MODEL_VERSION],parameterVersions:['chan-atr14-v1'],analysisVersions:['chan-experimental-1.5'],engineUnchanged:true,matchesInstalledBuild:true,results:[
-  {name:'crypto-BTCUSDT-1h',market:'crypto',interval:'1h',closedBars:799,folds:3,baseline:{completed:7,meanNetR:-.17,sampleStatus:'insufficient'},shadow:{completed:6,meanNetR:-.5,sampleStatus:'insufficient'}},
-  {name:'us-AAPL-1d',market:'us',interval:'1d',closedBars:799,folds:3,baseline:{completed:4,meanNetR:-.37,sampleStatus:'insufficient'},shadow:{completed:2,meanNetR:.35,sampleStatus:'insufficient'}},
+const validationMethod={validationVersion:'forecast-validation-1.2',exitModel:'full-position-first-target-or-structure-stop'};
+const fixture=()=>({...validationMethod,generatedAt:'2026-11-18T03:27:45.688Z',modelVersions:[FORECAST_MODEL_VERSION],parameterVersions:[FORECAST_PARAMETER_VERSION],analysisVersions:[chanRuleVersion('new')],engineUnchanged:true,matchesInstalledBuild:true,results:[
+  {...validationMethod,name:'crypto-BTCUSDT-1h',market:'crypto',interval:'1h',closedBars:799,folds:3,baseline:{completed:7,meanNetR:-.17,sampleStatus:'insufficient'},shadow:{completed:6,meanNetR:-.5,sampleStatus:'insufficient'}},
+  {...validationMethod,name:'us-AAPL-1d',market:'us',interval:'1d',closedBars:799,folds:3,baseline:{completed:4,meanNetR:-.37,sampleStatus:'insufficient'},shadow:{completed:2,meanNetR:.35,sampleStatus:'insufficient'}},
 ]});
 
 test('report reader keeps matching model groups separate and preserves the full downloadable summary',()=>{
@@ -15,8 +17,21 @@ test('report reader keeps matching model groups separate and preserves the full 
   assert.equal(parsed.summary.results[1].shadow.meanNetR,.35);assert.deepEqual(input,before);
 });
 test('missing, mismatched and mixed version reports are unverified',()=>{
+  const previousVersion=chanRuleVersion('new').replace('1.6','1.5');
+  assert.equal(parseForecastValidationReport({...fixture(),analysisVersions:[previousVersion]}).status,'unverified');
+  assert.equal(parseForecastValidationReport({...fixture(),results:[{...fixture().results[0],analysisVersions:[previousVersion]}]}).status,'unverified');
   for(const value of [null,{},'oops',{...fixture(),modelVersions:undefined},{...fixture(),modelVersions:['forecast-1.0']},{...fixture(),modelVersions:[FORECAST_MODEL_VERSION,'forecast-1.0']},{...fixture(),parameterVersions:['other']},{...fixture(),engineUnchanged:false},{...fixture(),matchesInstalledBuild:false},{...fixture(),matchesInstalledBuild:undefined},{...fixture(),analysisVersions:[]},{...fixture(),generatedAt:'not a date'}])assert.deepEqual(parseForecastValidationReport(value),{status:'unverified'});
   const input=fixture();assert.equal(parseForecastValidationReport({...input,results:[{...input.results[0],modelVersions:['forecast-1.0']}]}).status,'unverified');
+});
+test('TP2 summaries, missing execution metadata, and mixed target rows cannot appear under a TP1 label',()=>{
+  const input=fixture();
+  for(const value of [
+    {...input,validationVersion:'forecast-validation-1.1'},
+    {...input,exitModel:undefined},
+    {...input,exitModel:'target2'},
+    {...input,results:[{...input.results[0],validationVersion:undefined}]},
+    {...input,results:[input.results[0],{...input.results[1],exitModel:'target2'}]},
+  ])assert.equal(parseForecastValidationReport(value).status,'unverified');
 });
 test('reader rejects corrupt counts, returns, rows and unsupported sample claims',()=>{
   for(const change of [

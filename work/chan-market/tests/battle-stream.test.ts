@@ -118,7 +118,7 @@ test('stream quote follows exchange match time then numeric ID across out-of-ord
   }finally{stop();}
 });
 
-test('two cannon-size fills on the same side survive a burst of small trades before the first frame',t=>{
+test('a combined strike and a giant blast each retain their single fill in a burst of small trades',t=>{
   t.mock.timers.enable({apis:['Date','setInterval','setTimeout'],now:epoch});
   const socket=new MockSocket(),frames:BattleFrame[]=[];
   const stop=subscribeBattleTrades('BTCUSDT','Binance',{onFrame:f=>frames.push(f),onStatus:()=>{}},null,()=>socket as unknown as WebSocket);
@@ -130,8 +130,14 @@ test('two cannon-size fills on the same side survive a burst of small trades bef
     t.mock.timers.tick(180);
     const {flow,events}=frames.at(-1)!;
     assert.equal(flow.count,130);
-    assert.deepEqual(events.filter(e=>e.notional>=50_000).map(e=>battleTier(e.notional)),['armor','artillery']);
-    assert.deepEqual([9_999.99,10_000,49_999.99,50_000,249_999,250_000,999_999,1_000_000].map(battleTier),
-      ['infantry','grenade','grenade','armor','armor','artillery','artillery','air']);
+    assert.deepEqual(events.filter(e=>e.notional>=50_000).map(e=>battleTier(e.notional)),['artilleryAir','atomicHeavy']);
   }finally{stop();}
+});
+
+test('single spot fills switch effects at the exact USDT threshold',()=>{
+  for(const [amount,tier] of [
+    [1,'infantry'],[9_999.99,'infantry'],[10_000,'grenade'],[29_999.99,'grenade'],
+    [30_000,'armor'],[49_999.99,'armor'],[50_000,'artilleryAir'],[99_999.99,'artilleryAir'],
+    [100_000,'atomic'],[249_999.99,'atomic'],[250_000,'atomicHeavy'],[1_000_000,'atomicHeavy'],
+  ] as const)assert.equal(battleTier(amount),tier,String(amount));
 });

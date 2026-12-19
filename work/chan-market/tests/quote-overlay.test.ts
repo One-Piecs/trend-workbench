@@ -11,22 +11,22 @@ const oil=epoch('2026-11-17T17:32:13-06:00');
 const prices={open:11,high:15,low:10,close:13,volume:200};
 const prior={open:11,high:14,low:11,close:12,volume:170,closed:false};
 
-function snapshot(market:SourceQuote['market'], interval:Interval, candles:Candle[]=[]):MarketData {
-  const symbol={cn:'600519.SH',us:'NVDA',commodity:'CL=F'}[market];
+function snapshot(market:Exclude<SourceQuote['market'],'cnf'|'hkf'>, interval:Interval, candles:Candle[]=[]):MarketData {
+  const symbol={cn:'600519.SH',us:'NVDA',hk:'00700.HK',commodity:'CL=F',usf:'ES=F'}[market];
   return {
-    instrument:{market,symbol,id:market+':'+symbol,name:symbol,exchange:market,currency:market==='cn'?'CNY':'USD'},
+    instrument:{market,symbol,id:market+':'+symbol,name:symbol,exchange:market,currency:market==='cn'?'CNY':market==='hk'?'HKD':'USD'},
     interval,candles,asOf:'',delayNotice:'',availableIntervals:[interval],warnings:[],
-    source:{cn:'东方财富 网页行情 · push2his.eastmoney.com',us:'Yahoo Finance 网页行情 · query1.finance.yahoo.com',commodity:'Yahoo Finance 期货行情 · query2.finance.yahoo.com'}[market],
+    source:{hk:'Yahoo Finance',cn:'东方财富 网页行情 · push2his.eastmoney.com',us:'Yahoo Finance 网页行情 · query1.finance.yahoo.com',commodity:'Yahoo Finance 期货行情 · query2.finance.yahoo.com',usf:'Yahoo Finance 期货行情 · query1.finance.yahoo.com'}[market],
     adjustment:'来源原始OHLC',
   };
 }
 function quote(data:MarketData,time:number,provider:string):SourceQuote {
   const market=data.instrument.market;
-  if(market==='crypto') throw new Error('unsupported fixture');
+  if(market==='crypto'||market==='cnf'||market==='hkf'||market==='perp') throw new Error('unsupported fixture');
   const bounds=quotePeriodBounds(market,data.interval,time);
   if(!bounds)throw new Error('test fixture outside of session');
   return {
-    market,symbol:data.instrument.symbol,currency:data.instrument.currency,venue:{cn:'XSHG',us:'US',commodity:'NYMEX'}[market],
+    market,symbol:data.instrument.symbol,currency:data.instrument.currency,venue:{cn:'XSHG',us:'US',hk:'XHKG',commodity:'NYMEX',usf:'CME'}[market],
     provider,price:prices.close,time,bar:{...prices,...bounds,interval:data.interval},
   };
 }
@@ -43,6 +43,24 @@ test('bounds use the trading venue session including Shanghai lunch, US early cl
   assert.deepEqual(quotePeriodBounds('commodity','1d',oil),bounds('2026-11-17T17:00-06:00','2026-11-18T16:00-06:00'));
   assert.equal(quotePeriodBounds('commodity','1w',epoch('2026-11-20T17:30-06:00')),null);
   assert.equal(quotePeriodBounds('commodity','5m',epoch('2026-11-17T16:25-06:00')),null);
+});
+
+test('US index futures overlays require the chart and feed to identify the same quarterly contract',()=>{
+  const data=snapshot('usf','1m'),q={...quote(data,oil,'barchart'),contract:'ESZ26'};
+  assert.equal(selectQuoteOverlay(data,q,oil*1000),null);
+  data.instrument.contract='ESZ26';
+  assert.equal(selectQuoteOverlay(data,q,oil*1000)?.price,q.price);
+  assert.equal(selectQuoteOverlay(data,{...q,contract:'NQZ26'},oil*1000),null);
+  assert.equal(selectQuoteOverlay(data,{...q,venue:'NYMEX'},oil*1000),null);
+});
+
+test('verified Hong Kong counter observations update the price without altering another feed’s candles',()=>{
+  const data=snapshot('hk','1h'),input=quote(data,cn,'tencent');
+  const overlay=selectQuoteOverlay(data,{...input,quality:'realtime'},cn*1000);
+  assert.deepEqual(overlay,{time:cn,venue:'XHKG',price:prices.close,quality:'observed'});
+  for(const change of [{symbol:'80700.HK'}, {currency:'CNY'}, {venue:'XSHG'}]){
+    assert.equal(selectQuoteOverlay(data,{...input,...change},cn*1000),null);
+  }
 });
 
 test('A-share session OHLC in shares can refresh compatible daily or 4h charts; never extrapolate it into another timeframe',()=>{
@@ -239,4 +257,117 @@ test('price-only, ended intervals and authoritative closed REST candles cannot r
   const afterBoundary=poll(245,null);
   assert.equal(afterBoundary.quote?.price,105);
   assert.equal(afterBoundary.candle,undefined);
+});
+
+test('Chinese futures use the same continuous contract OHLCV and native timestamp for every target interval',()=>{
+  const time=epoch('2026-11-17T21:32:13+08:00');
+  for(const interval of ['1m','5m','15m','30m','1h','4h','1d','1w','1M'] as const){
+    const data:MarketData={...snapshot('cn',interval),
+      instrument:{market:'cnf',symbol:'CU0',id:'cnf:CU0',name:'沪铜',exchange:'SHFE',currency:'CNY'},
+      source:'新浪期货 · 内地连续合约',adjustment:'来源连续合约 OHLC；换月衔接口径未核验'};
+    const bounds=quotePeriodBounds('cnf',interval,time,'CU0')!;
+    const bid:SourceQuote={market:'cnf',symbol:'CU0',currency:'CNY',provider:'sina-futures',venue:'SHFE',time,price:13,
+      bar:{...prices,interval,start:bounds.start,end:bounds.end,provider:'sina-futures',priceBasis:'sina-continuous-native'}};
+    assert.ok(Number.isFinite(bounds.stamp));
+    data.candles=[{...prior,time:bounds.stamp!}];
+    const result=selectQuoteOverlay(data,bid,time*1000);
+    assert.deepEqual(result?.candle,{...prices,time:bounds.stamp,closed:false},interval);
+    assert.equal(result?.nativeCandle?.time,bounds.start,interval);
+    assert.equal(result?.quality,'observed');
+    const original=structuredClone(data);
+    for(const fields of [{venue:'DCE'},{symbol:'CU2612'},{contract:'CU2612'}]){
+      assert.equal(selectQuoteOverlay(data,{...bid,...fields},time*1000),null);
+    }
+    for(const fields of [{priceBasis:'other'},{provider:'other'},{close:12},{volume:2.4}]){
+      assert.equal(selectQuoteOverlay(data,{...bid,bar:{...bid.bar,...fields}},time*1000)?.nativeCandle,undefined);
+    }
+    assert.deepEqual(data,original);
+    data.candles[0].closed=true;
+    const state=advanceQuoteSequence(data,null,bid,time*1000);
+    assert.equal(displayQuoteSequence(data,state.sequence,time*1000).detachedCandle,undefined);
+    assert.equal(displayQuoteSequence(data,state.sequence,time*1000).candle,undefined);
+  }
+  assert.equal(quotePeriodBounds('cnf','1h',epoch('2026-11-17T10:20+08:00'),'CU0'),null);
+  const day=quotePeriodBounds('cnf','1d',time,'CU0')!;
+  assert.equal(day.stamp,epoch('2026-11-18T00:00+08:00'));
+});
+
+test('an independently verified current futures bar survives delayed history and price-only polls, then rejoins the chart',()=>{
+  const data=snapshot('usf','1m'),time=oil;
+  const q={...quote(data,time,'barchart'),contract:'ESZ26',quality:'realtime' as const};
+  data.instrument.contract=q.contract;
+  const stamp=q.bar!.start;
+  data.candles=[{...prior,closed:true,time:stamp-600}];
+  const original=structuredClone(data);
+  const first=advanceQuoteSequence(data,null,q,time*1000);
+  assert.ok(first.reconcile);
+  const independent=displayQuoteSequence(data,first.sequence,time*1000);
+  assert.equal(independent.candle,undefined);
+  assert.deepEqual(independent.detachedCandle,{...prices,time:stamp,closed:false});
+  assert.equal(independent.detachedAt,time);
+  assert.deepEqual(data,original);
+  const priceOnly=advanceQuoteSequence(data,first.sequence,{...q,time:time+5,price:14,bar:undefined},(time+5)*1000);
+  const interim=displayQuoteSequence(data,priceOnly.sequence,(time+5)*1000);
+  assert.equal(interim.quote?.price,14);
+  assert.equal(interim.detachedCandle?.close,13);
+  assert.equal(interim.detachedAt,time);
+  assert.equal(displayQuoteSequence(data,priceOnly.sequence,(stamp+60)*1000).detachedCandle,undefined);
+  data.candles=[{...prior,closed:true,time:stamp-60}];
+  assert.deepEqual(displayQuoteSequence(data,first.sequence,time*1000).candle,{...prices,time:stamp,closed:false});
+  assert.equal(displayQuoteSequence(data,first.sequence,time*1000).detachedCandle,undefined);
+  data.candles=[{...prior,closed:true,time:stamp}];
+  assert.equal(displayQuoteSequence(data,first.sequence,time*1000).candle,undefined);
+  assert.equal(displayQuoteSequence(data,first.sequence,time*1000).detachedCandle,undefined);
+  assert.deepEqual(advanceQuoteSequence(data,first.sequence,{...q,contract:'ESH27'},time*1000),{sequence:null,reconcile:true});
+  assert.equal(advanceQuoteSequence(data,first.sequence,{...q,venue:'COMEX',contract:'ESH27'},time*1000).sequence,first.sequence);
+});
+
+test('current raw futures trade bars can refresh all intraday and daily charts; named contract weeks and months remain independent',()=>{
+  for(const interval of ['1m','5m','15m','30m','1h','4h','1d','1w','1M'] as const){
+    const data=snapshot('usf',interval),q={...quote(data,oil,'barchart'),quality:'realtime' as const,contract:'ESZ26'};
+    data.instrument.contract=q.contract;
+    data.candles=[{...prior,time:q.bar!.start}];
+    const state=advanceQuoteSequence(data,null,q,oil*1000);
+    const overlay=displayQuoteSequence(data,state.sequence,oil*1000);
+    const independent=interval==='1w'||interval==='1M';
+    assert.equal(!!overlay.candle,!independent,interval);
+    assert.equal(!!overlay.detachedCandle,independent,interval);
+    assert.equal(overlay.quote?.quality,'realtime');
+  }
+});
+
+test('independent native futures samples have separate bar and trade clocks, including across a minute boundary',()=>{
+  for(const market of ['cnf','usf'] as const){
+    const data=market==='usf'?snapshot('usf','1m'):{...snapshot('cn','1m'),
+      instrument:{id:'cnf:AU0',market,symbol:'AU0',currency:'CNY',exchange:'SHFE',name:'沪金'},
+      source:'新浪期货 · 内地连续合约',adjustment:'来源连续合约 OHLC；换月衔接口径未核验'};
+    if(market==='usf')data.instrument.contract='ESZ26';
+    const now=market==='cnf'?epoch('2026-11-17T21:32:02+08:00'):epoch('2026-11-17T17:32:02-06:00');
+    const bounds=quotePeriodBounds(market,'1m',now,data.instrument.symbol)!;
+    const provider=market==='cnf'?'sina-futures':'barchart';
+    const bar={...prices,interval:'1m' as const,...bounds,observedAt:now,provider,
+      priceBasis:market==='cnf'?'sina-continuous-native':'barchart-contract-native'};
+    const input:SourceQuote={market,symbol:data.instrument.symbol,currency:data.instrument.currency,
+      venue:market==='usf'?'CME':'SHFE',provider,quality:market==='usf'?'realtime':'observed',price:19,time:now-3,bar,
+      ...(data.instrument.contract&&{contract:data.instrument.contract})};
+    data.candles=[{...prior,time:bounds.stamp??bounds.start}];
+    const initial=advanceQuoteSequence(data,null,input,now*1000).sequence;
+    const first=displayQuoteSequence(data,initial,now*1000);
+    assert.deepEqual([first.candle?.close,first.quote?.price,first.quote?.time,first.candleObservedAt],[13,19,now-3,now]);
+    const newTrade=advanceQuoteSequence(data,initial,{...input,time:now+2,price:20,bar:undefined},(now+2)*1000).sequence;
+    const earlierTrade={...input,time:now-4,price:18,bar:{...bar,observedAt:now+3,volume:215,close:14}};
+    const laterBar=advanceQuoteSequence(data,newTrade,earlierTrade,(now+3)*1000).sequence;
+    const mixed=displayQuoteSequence(data,laterBar,(now+3)*1000);
+    assert.deepEqual([mixed.candle?.close,mixed.quote?.price,mixed.quote?.time,mixed.candleObservedAt],[14,20,now+2,now+3]);
+    const olderBar=advanceQuoteSequence(data,laterBar,{...input,time:now+5,price:21},(now+5)*1000).sequence;
+    const rebounded=displayQuoteSequence(data,olderBar,(now+5)*1000);
+    assert.deepEqual([rebounded.candle?.close,rebounded.quote?.price,rebounded.candleObservedAt],[14,21,now+3]);
+    for(const fields of [{observedAt:now-61},{observedAt:now+20},{start:bar.start-60},{provider:'another'},
+      {observedAt:undefined},{priceBasis:'unverified'}]){
+      assert.equal(selectQuoteOverlay(data,{...input,bar:{...bar,...fields}},now*1000)?.nativeCandle,undefined);
+    }
+    data.candles[0]={...prior,time:(bounds.stamp??bounds.start)-600,closed:true};
+    const detached=displayQuoteSequence(data,laterBar,(now+3)*1000);
+    assert.deepEqual([detached.detachedCandle?.close,detached.detachedAt,detached.candleObservedAt],[14,undefined,now+3]);
+  }
 });

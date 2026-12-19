@@ -1,5 +1,6 @@
 import type { Candle, Instrument, Interval, MarketData } from './market-types';
 import { COMMODITY_INSTRUMENTS } from './commodity-catalog.ts';
+import { US_FUTURES_INSTRUMENTS } from './us-futures-catalog.ts';
 import { yahooFutureContract } from './future-contract.ts';
 import { HistoryBoundary,loadYahooHistory,type YahooHistoryWindow } from './history-window.ts';
 import { commodityBarEnd, commodityCalendarStart, commoditySessionStart, commodityTradeDate, COMMODITY_DELAY_SECONDS } from './commodity-session.ts';
@@ -11,7 +12,7 @@ const day = 86400;
 const nyClock = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit',weekday:'short'});
 const nyDate = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
 type Quote = {open:unknown[];high:unknown[];low:unknown[];close:unknown[];volume:unknown[]};
-type Payload = {chart?:{error?:unknown;result?:{meta?:{symbol?:string;currency?:string;instrumentType?:string;exchangeName?:string;dataGranularity?:string;regularMarketTime?:number};timestamp?:unknown[];indicators?:{quote?:Quote[]}}[]}};
+type Payload = {chart?:{error?:unknown;result?:{meta?:{symbol?:string;currency?:string;instrumentType?:string;exchangeName?:string;exchangeTimezoneName?:string;dataGranularity?:string;regularMarketTime?:number};timestamp?:unknown[];indicators?:{quote?:Quote[]}}[]}};
 type SourceRow={label:number; bar:Candle};
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 
@@ -85,9 +86,11 @@ function calendarBuckets(rows:SourceRow[],interval:'1w'|'1M',asOf:number,missing
 
 function readBars(payload:Payload,instrument:Instrument,interval:Interval,native:string,nowSec:number,missing=new Set<number>()) {
   const chart=payload?.chart, data=chart?.result?.[0],meta=data?.meta,q=data?.indicators?.quote?.[0],times=data?.timestamp;
-  const venue=instrument.symbol==='CL=F'?'NYM':'CMX';
+  const venue=instrument.market==='usf'?'CME':instrument.symbol==='CL=F'?'NYM':'CMX';
   if(chart?.error || !meta || meta.symbol!==instrument.symbol || meta.instrumentType!=='FUTURE' || meta.currency!=='USD' || meta.exchangeName!==venue)
     throw new Error('期货行情未通过合约、交易所或计价币种核验。');
+  if(instrument.market==='usf' && meta.exchangeTimezoneName!=='America/New_York')
+    throw new Error('期货行情未通过日期时区核验。');
   if(meta.dataGranularity!==native&&!(native==='60m'&&meta.dataGranularity==='1h'))
     throw new Error('期货行情返回的周期与请求不符。');
   if(!Array.isArray(times)||!q||![q.open,q.high,q.low,q.close,q.volume].every(Array.isArray))throw new Error('期货行情缺少完整的价格和成交量。');
@@ -101,6 +104,7 @@ function readBars(payload:Payload,instrument:Instrument,interval:Interval,native
     if(!finite(label)||!Number.isSafeInteger(label)||label<=0||label>(nowSec+day)||
       !finite(open)||!finite(high)||!finite(low)||!finite(close)||!finite(volume)||
       low>Math.min(open,close)||high<Math.max(open,close)||volume<0)continue;
+    if(instrument.market==='usf'&&low<=0)continue;
     let time=label;
     if(calendar){
       if(nativePeriod){
@@ -128,8 +132,16 @@ async function loadChart(fetcher:typeof fetch,url:URL) {
 }
 
 export async function getCommodityCandles(symbol:string,interval:Interval,limit=800,fetcher:typeof fetch=fetch,nowMs=Date.now(),history?:YahooHistoryWindow):Promise<MarketData> {
-  const instrument=COMMODITY_INSTRUMENTS.find(i=>i.symbol===symbol);
+  return getGlobexCandles(COMMODITY_INSTRUMENTS.find(i=>i.symbol===symbol),interval,limit,fetcher,nowMs,history);
+}
+
+export async function getUsFuturesCandles(symbol:string,interval:Interval,limit=800,fetcher:typeof fetch=fetch,nowMs=Date.now(),history?:YahooHistoryWindow):Promise<MarketData> {
+  return getGlobexCandles(US_FUTURES_INSTRUMENTS.find(i=>i.symbol===symbol),interval,limit,fetcher,nowMs,history);
+}
+
+async function getGlobexCandles(instrument:Instrument|undefined,interval:Interval,limit:number,fetcher:typeof fetch,nowMs:number,history?:YahooHistoryWindow):Promise<MarketData> {
   if(!instrument||!intervals.includes(interval))throw new Error('暂未接入此期货合约或周期。');
+  const {symbol}=instrument;
   const count=Math.max(1,Math.min(1000,Number.isFinite(limit)?Math.floor(limit):800));
   const nowSec=Math.floor(nowMs/1000),{native,params}=queryFor(interval,count,nowSec);
   if(history){

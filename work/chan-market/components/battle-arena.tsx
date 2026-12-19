@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode,type RefObject} from 'react';
-import {drawArmyField,drawArmyUnit,drawArmyFire,ARMY_PROJECTILE_TRAVEL,type ArmySide} from '@/lib/army-painter';
+import {drawArmyField,drawArmyUnit,drawArmyFire,drawAtomicStrike,ATOMIC_LANDING_PHASE,ARMY_PROJECTILE_TRAVEL,type ArmySide} from '@/lib/army-painter';
 import {battleUnit,battleTier,type BattleTier} from '@/lib/battle-deployment';
 import type {BattleTradeEvent} from '@/lib/battle-tape';
 import {planReinforcements,planGarrison,planCharge} from '@/lib/battle-formation';
@@ -36,7 +36,7 @@ type Motion='full'|'reduced'|'paused';
 
 const lanes=4,companies=4,baseTroops=lanes*(companies*2+1);
 const sides=['buy','sell'] as const;
-const durations={infantry:1550,grenade:1500,armor:2000,artillery:2330,air:2650};
+const durations:Record<BattleTier,number>={infantry:1550,grenade:1500,armor:2000,artilleryAir:2650,atomic:3150,atomicHeavy:3650};
 const cap=(n:number,lo:number,hi:number)=>Math.min(hi,Math.max(lo,n));
 type InfantryPlan=ReturnType<typeof planReinforcements>;
 type Garrison=Record<ArmySide,ReturnType<typeof planGarrison>>;
@@ -105,18 +105,22 @@ function formation(ctx:CanvasRenderingContext2D,w:number,h:number,lane:number,fr
 function deployed(ctx:CanvasRenderingContext2D,w:number,h:number,front:number,time:number,a:Deployment,now:number,onImpact:(hit:Impact)=>void){
   const p=cap((now-a.start)/durations[a.kind],0,1),side=a.trade.side,dir=side==='buy'?1:-1;
   const liveLine=laneFront(front,a.lane),y=h*horizon(a.lane);
-  if(a.kind==='grenade'&&p>=.24)a.throwLine??=liveLine;
+  const atomic=a.kind==='atomic'||a.kind==='atomicHeavy';
+  const combined=a.kind==='artilleryAir';
+  if(atomic||a.kind==='grenade'&&p>=.24||combined&&p>=.27)a.throwLine??=liveLine;
   const line=a.throwLine??liveLine;
   const size=cap(w/715,.56,1.34)*(.85+.09*a.lane);
   const march=1-(1-Math.min(1,p/.46))**2;
   const near=line-dir*.022;
-  const projectile=a.kind==='grenade'?(p-.24)/.72:a.kind==='air'?(p-.40)/.55:(p-.27)/.64;
-  if(a.kind!=='infantry'&&!a.hit&&projectile>=ARMY_PROJECTILE_TRAVEL[a.kind]){
-    a.hit={trade:a.trade,x:line+dir*.06,y:(y-(a.kind==='air'?0:size*4))/h};
+  const projectile=a.kind==='grenade'?(p-.24)/.72:(p-.27)/.64;
+  const shell=a.kind==='grenade'?'grenade':combined?'artillery':'armor';
+  const landed=atomic?p>=ATOMIC_LANDING_PHASE:projectile>=ARMY_PROJECTILE_TRAVEL[shell];
+  if(a.kind!=='infantry'&&!a.hit&&landed){
+    a.hit={trade:a.trade,x:line+dir*.06,y:(atomic?y:y-size*4)/h};
     onImpact(a.hit);
   }
   const target=w*(a.hit?.x??line+dir*.06);
-  const impactY=a.hit?h*a.hit.y:y-(a.kind==='air'?0:size*4);
+  const impactY=a.hit?h*a.hit.y:atomic?y:y-size*4;
   const alpha=cap(p*13,0,1)*cap((1-p)*6,0,1);
   ctx.save();ctx.globalAlpha=alpha;
   if(a.kind==='infantry'){
@@ -136,18 +140,21 @@ function deployed(ctx:CanvasRenderingContext2D,w:number,h:number,front:number,ti
     const pose=cap((p-.13)/.11,0,1);
     drawArmyUnit(ctx,x,foot,side,'grenade',throwerScale,0,pose);
     drawArmyFire(ctx,x+dir*11*throwerScale,foot-27*throwerScale,target,impactY,side,'grenade',projectile,throwerScale);
-  }else if(a.kind==='air'){
-    const along=dir>0?p:1-p;
-    const planeX=w*(-.13+1.26*along),planeY=h*(.17+.07*Math.sin(Math.PI*p));
-    drawArmyUnit(ctx,planeX,planeY,side,'air',size*1.18,time,0);
-    const releaseX=w*(side==='buy'?.40:.60);
-    drawArmyFire(ctx,releaseX,h*.22,target,impactY,side,'air',projectile,size*1.25);
-  }else{
+  }else if(a.kind==='armor'||combined){
     const armored=a.kind==='armor';
     const home=dir>0?.095:.905;
     const x=w*(home+(line-home)*((armored?.39:.12)+(armored?.24:.09)*march));
-    drawArmyUnit(ctx,x,y+h*.035,side,a.kind,size*1.12,time*5,p>.28&&p<.5?1:0);
-    drawArmyFire(ctx,x+dir*size*22,y+h*.035-size*19,target,impactY,side,a.kind,projectile,size*1.2);
+    const vehicle=armored?'armor':'artillery';
+    drawArmyUnit(ctx,x,y+h*.035,side,vehicle,size*1.12,time*5,p>.28&&p<.5?1:0);
+    drawArmyFire(ctx,x+dir*size*22,y+h*.035-size*19,target,impactY,side,vehicle,projectile,size*1.2);
+    if(combined){
+      const along=dir>0?p:1-p;
+      drawArmyUnit(ctx,w*(-.13+1.26*along),h*(.17+.07*Math.sin(Math.PI*p)),side,'air',size*1.18,time,0);
+      const releaseX=w*(dir>0?.374:.626);
+      drawArmyFire(ctx,releaseX,h*.22,target+dir*w*.045,impactY+h*.016,side,'air',(p-.40)/.55,size*1.25);
+    }
+  }else if(atomic){
+    drawAtomicStrike(ctx,side,target,impactY,p,w,h,a.kind==='atomicHeavy');
   }
   ctx.restore();
 }
@@ -185,6 +192,7 @@ function ArmyField({events,buyShare,mode,en,onStrike,onImpact,onCharge,charge,se
     const wide=garrison(false),narrow=garrison(true);
     let w=0,h=0,front=desired.current,t=0,previous=0,raf=0,lastDispatch=-Infinity,sequence=0;
     let active:Deployment[]=[],queue:BattleArenaEvent[]=[];
+    let still:Deployment|undefined,stillTimer:number|undefined;
     const labels=new Map<string,number>();
     const hit=(impact:Impact)=>{
       sound.current.onImpact?.(impact.trade);
@@ -238,9 +246,10 @@ function ArmyField({events,buyShare,mode,en,onStrike,onImpact,onCharge,charge,se
         formation(ctx,w,h,lane,front,t,active,now,w<=500?narrow:wide);
         if(mode==='full'&&charging&&now>=charging.start&&now-charging.start<chargeDuration)
           drawCharge(ctx,w,h,lane,charging.side,(now-charging.start)/chargeDuration,charging.lanes[lane]);
-        for(const a of active)if(a.lane===lane&&a.kind!=='air')deployed(ctx,w,h,front,t,a,now,hit);
+        for(const a of active)if(a.lane===lane&&(a.kind==='infantry'||a.kind==='grenade'||a.kind==='armor'))deployed(ctx,w,h,front,t,a,now,hit);
       }
-      for(const a of active)if(a.kind==='air')deployed(ctx,w,h,front,t,a,now,hit);
+      for(const a of active)if(a.kind==='artilleryAir'||a.kind==='atomic'||a.kind==='atomicHeavy')deployed(ctx,w,h,front,t,a,now,hit);
+      if(still)deployed(ctx,w,h,front,0,still,durations[still.kind]*.66,hit);
     };
     function resize(){
       if(!field||!ctx)return;
@@ -269,8 +278,18 @@ function ArmyField({events,buyShare,mode,en,onStrike,onImpact,onCharge,charge,se
       if(!fresh.length)return;
       if(mode==='reduced'){
         const highlighted=fresh.reduce((best,x)=>x.notional>best.notional?x:best);
-        if((highlighted.tier??battleTier(highlighted.notional))==='infantry')sound.current.onStrike?.(highlighted);
-        else hit({trade:highlighted,x:desired.current,y:horizon(planReinforcements(seed,highlighted.id,highlighted.tier??battleTier(highlighted.notional),w<=500).lane)});
+        const kind=highlighted.tier??battleTier(highlighted.notional);
+        if(kind==='infantry')sound.current.onStrike?.(highlighted);
+        else{
+          const plan=planReinforcements(seed,highlighted.id,kind,w<=500);
+          const impact={trade:highlighted,x:laneFront(desired.current,plan.lane)+(highlighted.side==='buy'?.06:-.06),y:horizon(plan.lane)};
+          hit(impact);
+          if(kind==='artilleryAir'||kind==='atomic'||kind==='atomicHeavy'){
+            still={trade:highlighted,kind,start:0,...plan,hit:impact};render(performance.now());
+            clearTimeout(stillTimer);
+            stillTimer=window.setTimeout(()=>{still=undefined;render(performance.now());},1550);
+          }
+        }
         return;
       }
       // Keep cannon fire ahead of ordinary reinforcements and group only the
@@ -284,7 +303,7 @@ function ArmyField({events,buyShare,mode,en,onStrike,onImpact,onCharge,charge,se
     if(mode!=='full')renderStatic.current=()=>render(performance.now());
     const observer=new ResizeObserver(resize);observer.observe(field);resize();
     if(mode==='full')raf=requestAnimationFrame(tick);
-    return ()=>{cancelAnimationFrame(raf);observer.disconnect();for(const timer of labels.values())clearTimeout(timer);receive.current=null;renderStatic.current=null;};
+    return ()=>{cancelAnimationFrame(raf);clearTimeout(stillTimer);observer.disconnect();for(const timer of labels.values())clearTimeout(timer);receive.current=null;renderStatic.current=null;};
   },[mode,seen]);
   useEffect(()=>{receive.current?.(events);},[events]);
   const guard=(side:ArmySide)=>{

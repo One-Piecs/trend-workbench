@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createCryptoClient} from '../lib/crypto-sources.ts';
 import {getOlderHistory} from '../lib/market-data.ts';
-import {HistoryBoundary,loadYahooHistory,yahooHistoryWindow} from '../lib/history-window.ts';
+import {EARLIEST_HISTORY_TIME,HistoryBoundary,isHistoryTime,loadYahooHistory,readYahooPage,yahooHistoryWindow} from '../lib/history-window.ts';
 import {equitySessionOn} from '../lib/equity-calendar.ts';
 
 const before=Date.UTC(2026,0,12,12)/1000;
@@ -53,8 +53,64 @@ test('an empty Yahoo window is not proof of an exhausted archive',async()=>{
 test('unrecognized source or cursor never fetches an arbitrary URL',async()=>{
   const params=new URLSearchParams({market:'us',interval:'1d',symbol:'AAPL',source:'https://example.org',adjustment:'raw',before:String(before)});
   const page=await getOlderHistory(params);assert.equal(page.status,'unsupported');assert.deepEqual(page.candles,[]);
-  params.set('before','-1');await assert.rejects(getOlderHistory(params));
+  for(const value of ['-1','0',String(EARLIEST_HISTORY_TIME)]){
+    params.set('before',value);assert.equal((await getOlderHistory(params)).status,'unsupported');
+  }
+  for(const value of ['',String(EARLIEST_HISTORY_TIME-1),'0.5']){
+    params.set('before',value);await assert.rejects(getOlderHistory(params));
+  }
+  params.delete('before');await assert.rejects(getOlderHistory(params));
   params.set('before',String(before));params.set('limit','1001');await assert.rejects(getOlderHistory(params));
+});
+
+test('a verified empty Yahoo suspension window continues on the same archive across 1970',async()=>{
+  const source='Yahoo Finance 网页行情 · query2.finance.yahoo.com',cursor=Date.UTC(1970,0,3)/1000;
+  const windows:{start:number;end:number}[]=[];
+  const recovered=Date.UTC(1969,11,19)/1000,listing=Date.UTC(1960,0,5)/1000;
+  const out=await readYahooPage(source,'1d',cursor,1,before,async window=>{
+    assert.equal(window.host,'query2.finance.yahoo.com');
+    windows.push(window);
+    const timestamps=window.start<=recovered&&recovered<window.end?[recovered]:[];
+    const url=new URL('https://'+window.host+'/v8/finance/chart/TEST');
+    return loadYahooHistory(url,window,'TEST',async()=>reply({chart:{result:[{meta:{symbol:'TEST',firstTradeDate:listing},timestamp:timestamps}]}}));
+  });
+  assert.equal(windows.length,2);assert.equal(windows[1].end,windows[0].start);
+  assert.deepEqual((out as {chart:{result:{timestamp:number[]}[]}}).chart.result[0].timestamp,[recovered]);
+  assert.ok(isHistoryTime(recovered)&&isHistoryTime(0));
+});
+
+test('a searched A-share minute archive sends a Shanghai minute cursor and preserves genuine earlier bars',async()=>{
+  const requests:string[]=[],original=globalThis.fetch;
+  globalThis.fetch=async input=>{
+    const query=new URL(String(input));
+    requests.push(query.searchParams.get('param')!);
+    const rows=requests.length===1?[['202609301450',20,21,22,19,1000],['202609301455',21,22,23,20,1100]]:[];
+    return reply({code:0,data:{sh601899:{m5:rows}}});
+  };
+  try{
+    const params=new URLSearchParams({market:'cn',symbol:'601899.SH',interval:'5m',source:'腾讯证券 K线（独立备用） · ifzq.gtimg.cn',
+      adjustment:'来源分钟OHLC（复权口径未独立核验）；成交量单位：股',before:String(Date.parse('2026-09-30T15:00:00+08:00')/1000),limit:'1000'});
+    const page=await getOlderHistory(params);
+    assert.equal(page.status,'more');assert.deepEqual(page.candles.map(c=>c.close),[21,22]);
+    params.set('before',String(page.candles[0].time));assert.equal((await getOlderHistory(params)).status,'unsupported');
+    assert.deepEqual(requests,['sh601899,m5,202609301500,800','sh601899,m5,202609301450,800']);
+  }finally{globalThis.fetch=original;}
+});
+
+test('a one-bar Yahoo page excludes a duplicated cursor before limiting, including searches outside the watchlist',async()=>{
+  const original=globalThis.fetch,cursor=1394544600,previous=1394458200;
+  globalThis.fetch=async input=>{
+    const url=new URL(String(input));
+    assert.equal(url.pathname,'/v8/finance/chart/BRK-B');
+    assert.equal(url.searchParams.get('period2'),String(cursor));
+    return reply({chart:{result:[{meta:{symbol:'BRK-B',dataGranularity:'1d',exchangeTimezoneName:'America/New_York',currency:'USD'},
+      timestamp:[previous,cursor],indicators:{quote:[{open:[100,110],high:[105,115],low:[99,109],close:[103,113],volume:[120,150]}]}}]}});
+  };
+  try{
+    const page=await getOlderHistory(new URLSearchParams({market:'us',symbol:'BRK-B',interval:'1d',before:String(cursor),limit:'1',
+      source:'Yahoo Finance 网页行情 · query1.finance.yahoo.com',adjustment:'来源原始OHLC；拆股或其他公司行动可能影响历史比较'}));
+    assert.equal(page.status,'more');assert.deepEqual(page.candles.map(c=>c.time),[previous]);
+  }finally{globalThis.fetch=original;}
 });
 
 test('Sina pages all 1,970 available native bars, then reports a source window rather than an IPO boundary',async()=>{

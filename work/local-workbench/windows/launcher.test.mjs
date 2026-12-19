@@ -18,7 +18,7 @@ async function availablePort(){
   await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
   const port=listener.address().port;
   await new Promise(resolve=>listener.close(resolve));
-  if(port===43127)return availablePort();
+  if(port===43137)return availablePort();
   return port;
 }
 const alive=child=>child&&child.exitCode===null&&child.signalCode===null;
@@ -114,7 +114,7 @@ test('a matching executable identity must independently own the loopback listene
   await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
   try{
     const port=listener.address().port;
-    assert.notEqual(port,43127);
+    assert.notEqual(port,43137);
     // Load only the side-effect-free identity predicate. Let both test PIDs pass
     // the executable/command check so the OS listener check decides the result.
     // This check never invokes replacement, process termination or the main launcher.
