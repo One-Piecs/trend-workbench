@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +12,8 @@ import re
 import subprocess
 import sys
 import zipfile
-from zoneinfo import ZoneInfo
+
+SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 BASE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 FORK_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
@@ -74,7 +75,7 @@ def compute_version(base_version: str, timestamp: str = "", override: str = "") 
         if not TIMESTAMP_RE.fullmatch(ts):
             _fail(f"invalid timestamp {ts!r} (expected 12 digits YYYYMMDDHHMM)")
     else:
-        ts = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d%H%M")
+        ts = datetime.now(SHANGHAI_TZ).strftime("%Y%m%d%H%M")
     version = f"{base}.{ts}"
     if not FORK_VERSION_RE.fullmatch(version):
         _fail(f"invalid computed version {version!r}")
