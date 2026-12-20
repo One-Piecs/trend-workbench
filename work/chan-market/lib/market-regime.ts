@@ -1,3 +1,4 @@
+import {isHistoryTime} from './history-window.ts';
 import type { Candle } from './market-types';
 
 /** Fixed research defaults. These thresholds are not calibrated probabilities,
@@ -39,8 +40,8 @@ function closedHistory(candles: readonly Candle[], cutoff: number): Candle[] {
   for (const candle of candles) {
     if (!candle || candle.closed === false ||
       ![candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite) ||
-      !Number.isInteger(candle.time) || candle.time <= 0 || candle.time > cutoff ||
-      candle.time <= (bars.at(-1)?.time ?? 0) || candle.volume < 0 ||
+      !isHistoryTime(candle.time) || candle.time > cutoff ||
+      candle.time <= (bars.at(-1)?.time ?? -Infinity) || candle.volume < 0 ||
       Math.min(candle.open, candle.high, candle.low, candle.close) <= 0 ||
       candle.high < Math.max(candle.open, candle.close) || candle.low > Math.min(candle.open, candle.close) ||
       candle.high < candle.low) continue;

@@ -6,6 +6,10 @@ Copyright 2026 DeFi狙击手
 
 Third-party software distributed with the desktop packages retains its own licenses.
 
+Meme Radar is distributed as a separate local program with its complete
+JavaScript sources and GNU AGPL version 3 license in meme-radar/.
+Source: https://github.com/nhovongoc0-max/trend-workbench/tree/v3.0.0/work/local-workbench/meme-radar
+
 Battle sound recordings (edited excerpts from Freesound):
   gezortenplotz, "308_rifle_03_50yds_dwnrng02.wav" — CC BY 3.0
   man, "canon.aif" — CC BY 4.0

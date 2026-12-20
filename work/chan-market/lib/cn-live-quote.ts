@@ -166,7 +166,9 @@ export async function getChinaLiveQuote(symbol: string, fetcher = fetch, nowMs =
   const started = Date.now();
   const now = () => Math.floor((nowMs + Date.now() - started) / 1000);
   if (!id || !tradingSegment(now())) return null;
-  const sources: Source[] = series?.source.includes('push2his.eastmoney.com') ? ['eastmoney', 'tencent'] : ['tencent', 'eastmoney'];
+  // Quote routing is independent of the historical chart: prefer the lightweight
+  // snapshot, while OHLC below still comes from the chart's actual provider.
+  const sources: Source[] = ['tencent', 'eastmoney'];
   const native = series ? readNativeBars(id, series, fetcher).catch(() => null) : null;
   let receivedResponse = false;
   for (const provider of sources) {
@@ -175,10 +177,12 @@ export async function getChinaLiveQuote(symbol: string, fetcher = fetch, nowMs =
     catch { continue; }
     if (!snapshot || !validPrices(snapshot.prices)) continue;
     const { time, prices: sessionBar } = snapshot;
-    const bar = await native;
     const current = now();
     if (!Number.isSafeInteger(time) || time > current || current - time > 30 ||
         !tradingSegment(time) || tradingSegment(time) !== tradingSegment(current)) continue;
+    const bar = await native;
+    const asOf = now();
+    if (asOf - time > 30 || tradingSegment(time) !== tradingSegment(asOf)) continue;
     const quote: ChinaLiveQuote = { symbol, market: 'cn', currency: 'CNY', venue: id.venue, provider,
       price: sessionBar.close, time, sessionBar };
     if (series && bar) {

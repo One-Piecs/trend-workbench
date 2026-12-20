@@ -1,3 +1,5 @@
+import {isHistoryTime} from './history-window.ts';
+import {matchesFutureContract} from './future-contract.ts';
 import type { Candle, Interval, Market, MarketData } from './market-types';
 
 type RequestIdentity = { market: Market; symbol: string; interval: Interval };
@@ -7,13 +9,11 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isInterval = (value: unknown): value is Interval => isText(value) && intervals.has(value);
-// API candles use whole epoch seconds. A modern millisecond stamp would otherwise parse as a far-future year.
-const isTimestamp = (value: unknown): value is number => finite(value) && Number.isSafeInteger(value) && value > 0 && value <= 253402300799;
 
 export function isCandle(value: unknown, signedPrices: boolean): value is Candle {
   if (!record(value)) return false;
   const { time, open, high, low, close, volume, closed } = value;
-  return isTimestamp(time) && finite(open) && finite(high) && finite(low) && finite(close) && finite(volume)
+  return isHistoryTime(time) && finite(open) && finite(high) && finite(low) && finite(close) && finite(volume)
     && (signedPrices || low > 0) && low <= Math.min(open, close) && high >= Math.max(open, close) && volume >= 0
     && (closed === undefined || typeof closed === 'boolean');
 }
@@ -46,7 +46,8 @@ export async function readMarketResponse(response: Response, expected: RequestId
     throw new Error('行情标的或周期不匹配');
   }
   if (!Array.isArray(candles) || candles.length === 0) throw new Error(messages.empty);
-  if (!candles.every((bar): bar is Candle => isCandle(bar, expected.market==='commodity')) || candles.some((bar, i) => i > 0 && bar.time <= candles[i - 1].time)) {
+  const digitalAsset = expected.market==='crypto'||expected.market==='perp';
+  if (!candles.every((bar): bar is Candle => isCandle(bar, expected.market==='commodity')&&(!digitalAsset||bar.time>0)) || candles.some((bar, i) => i > 0 && bar.time <= candles[i - 1].time)) {
     throw new Error('行情源缺少完整K线。');
   }
   const { id, name, exchange, currency } = instrument;
@@ -57,8 +58,8 @@ export async function readMarketResponse(response: Response, expected: RequestId
     || (history !== undefined && !isHistory(history, candles))) throw new Error(invalidFormat);
   return {
     instrument: { id, name, exchange, currency, market: expected.market, symbol: expected.symbol,
-      ...(expected.market==='commodity' && typeof instrument.contract==='string' &&
-        /^(?:GC|CL|SI)[FGHJKMNQUVXZ]\d{2}$/.test(instrument.contract) && instrument.contract.startsWith(expected.symbol.split('=')[0]) && {contract:instrument.contract}) }, interval: expected.interval,
+      ...((expected.market==='commodity'||expected.market==='usf') && typeof instrument.contract==='string' &&
+        matchesFutureContract(expected.symbol,instrument.contract) && {contract:instrument.contract}) }, interval: expected.interval,
     candles, source, asOf, adjustment, delayNotice, warnings, availableIntervals, ...(history && { history }),
   };
 }

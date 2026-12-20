@@ -34,6 +34,8 @@ GitHub 发行页  https://github.com/nhovongoc0-max/trend-workbench/releases
 Apple 关于首次打开的说明
 https://support.apple.com/zh-cn/102445
 
+Meme 雷达需自行配置 AVE 只读行情 Key。验证后以明文保存在本机，可在雷达设置中移除。不要分享配置目录。
+
 开发者（DeFi狙击手）  https://x.com/bi_9527zx
 社区交流  https://t.me/jujishou9527
 """
@@ -113,7 +115,7 @@ def main():
         metadata = {
             "CFBundleDevelopmentRegion": "zh_CN", "CFBundleLocalizations": ["zh_CN", "en"],
             "CFBundleExecutable": LAUNCHER, "CFBundleName": NAME, "CFBundleDisplayName": NAME,
-            "CFBundleIdentifier": "app.trendworkbench.desktop", "CFBundleIconFile": "Workbench.icns",
+            "CFBundleIdentifier": "app.trendworkbench.public.v3", "CFBundleIconFile": "Workbench.icns",
             "CFBundleInfoDictionaryVersion": "6.0", "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version, "CFBundleVersion": version,
             "LSMinimumSystemVersion": "15.0", "LSApplicationCategoryType": "public.app-category.finance",

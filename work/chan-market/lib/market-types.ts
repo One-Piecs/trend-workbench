@@ -1,6 +1,6 @@
 import type { AnalysisInput, Confluence } from './confluence-types';
 
-export type Market = 'crypto' | 'us' | 'cn' | 'commodity';
+export type Market = 'crypto' | 'us' | 'cn' | 'hk' | 'commodity' | 'cnf' | 'hkf' | 'usf' | 'perp';
 export type Interval = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w' | '1M';
 export interface Instrument { id: string; symbol: string; name: string; market: Market; exchange: string; currency: string; contract?: string }
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; closed?: boolean }
@@ -10,7 +10,7 @@ export interface StructurePriceRange { low:number; high:number; lowPoint:Point; 
 export interface StructureLine { from: Point; to: Point; direction: 'up' | 'down'; confirmed: boolean; confirmedAt: number; priceRange?:StructurePriceRange }
 export interface Fractal extends Point { type: 'top' | 'bottom'; confirmedAt: number }
 export interface Center { startIndex: number; endIndex: number; low: number; high: number; level: string; status: 'active' | 'broken' }
-export interface Signal extends Point { label: string; side: 'long' | 'short'; type: string; confirmed: boolean; reason: string }
+export interface Signal extends Point { label: string; side: 'long' | 'short'; type: string; confirmed: boolean; reason: string; confirmedAt?:number }
 export interface Factor { name: string; value: number; detail: string }
 export interface Scenario { side: 'long' | 'short' | 'range'; title: string; trigger: string; invalidation: string; target: string; points: { offset: number; price: number }[] }
 /** A conditional observation boundary, never a pre-known future execution price.
@@ -35,4 +35,4 @@ export interface TradeDecision {
   state:'unavailable'|'waiting'|'tracking'|'conflict';
   title:string; summary:string; asOf:number;
 }
-export interface Analysis { input?: AnalysisInput; fractals: Fractal[]; strokes: StructureLine[]; segments: StructureLine[]; centers: Center[]; signals: Signal[]; macd: {time: number; dif: number; dea: number; hist: number}[]; scenarios: Scenario[]; tradeSetups: TradeSetup[]; tradePlans:TradePlan[]; planSession?:TradePlanSession; decision:TradeDecision; confluence?:Confluence; bias: {long: number; short: number; label: string; factors: Factor[]}; calibration: {samples: number; up: number; down: number; flat: number; horizon: number; threshold: number; wilsonLow: number; wilsonHigh: number; method: string; asOf: string}; warnings: string[]; ruleVersion: string }
+export interface Analysis { input?: AnalysisInput; fractals: Fractal[]; strokes: StructureLine[]; segments: StructureLine[]; centers: Center[]; signals: Signal[]; macd: {time: number; dif: number; dea: number; hist: number}[]; scenarios: Scenario[]; tradeSetups: TradeSetup[]; tradePlans:TradePlan[]; planSession?:TradePlanSession; decision:TradeDecision; confluence?:Confluence; bias: {long: number; short: number; label: string; factors: Factor[]}; calibration: {samples: number; up: number; down: number; flat: number; horizon: number; threshold: number; wilsonLow: number; wilsonHigh: number; method: string; asOf: string; windowBars?:number}; warnings: string[]; ruleVersion: string }

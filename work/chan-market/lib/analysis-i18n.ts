@@ -23,6 +23,7 @@ const factorDetails: Record<string, string> = {
   '柱值接近零轴': 'The MACD histogram is near zero.',
 };
 const warningText: Record<string, string> = {
+  '中枢按已确认线段识别。一、二类和类三买卖点均为本级候选，力度减弱单独标注；完整递归级别与跨周期区间套仍需人工核对。': 'Centers use confirmed segments. First-, second- and third-class-like buy/sell points are candidates at this level. Momentum weakening has its own label. Full recursive structure and cross-timeframe nesting require chart review.',
   '线段为实验性特征序列实现（含有缺口/无缺口及强反向破坏）；复杂包含、古怪线段仍需人工核图，不宣称原典全规则唯一分解。': 'Segments use an experimental feature-sequence implementation, including gap, no-gap and strong reverse-break cases. Complex inclusion and unusual segments require chart review; a unique decomposition under all original rules is not claimed.',
   '中枢为已确认线段构成的最小层结构；尚未实现完整递归级别与跨周期区间套。类三买/卖及背驰均标为候选。': 'Centers are the minimum structures formed by confirmed segments. Full recursive levels and cross-timeframe nesting are not implemented. Third-class-like points and divergence remain algorithmic signals.',
   '多空比例是透明权重形成的结构评分，不是胜率、仓位建议或可执行交易概率；未来虚线仅展示条件情景。': 'Long/short percentages are weighted structure scores, not win rates, position sizing or execution probabilities. Dashed paths illustrate conditional scenarios.',
@@ -53,6 +54,12 @@ function factorEn(f: Factor): Factor {
 
 function signalEn(s: Signal): Signal {
   const buy = s.side === 'long';
+  if (s.type.startsWith('first-')) return {...s,label:buy?'1B candidate':'1S candidate',
+    reason:buy?'Two confirmed segment centers moved lower. The downward departure made a new low with less than 85% of the entry leg’s negative MACD area.':
+      'Two confirmed segment centers moved higher. The upward departure made a new high with less than 85% of the entry leg’s positive MACD area.'};
+  if (s.type.startsWith('second-')) return {...s,label:buy?'2B candidate':'2S candidate',
+    reason:buy?'After the first-buy candidate, the first confirmed rebound and pullback held above the original low.':
+      'After the first-sell candidate, the first confirmed decline and rebound held below the original high.'};
   if (s.type.startsWith('third-')) return {
     ...s, label: buy ? '3B-like' : '3S-like',
     reason: buy
@@ -170,7 +177,7 @@ export function translateAnalysis(analysis: Analysis, language: AnalysisLanguage
     scenarios: analysis.scenarios.map(s => scenarioEn(s, analysis.scenarios)),
     tradeSetups: analysis.tradeSetups.map(setupEn),
     bias: { ...analysis.bias, label: biasLabels[analysis.bias.label] ?? analysis.bias.label, factors: analysis.bias.factors.map(factorEn) },
-    calibration: { ...c, method: `Rolling prefixes; three-factor distance ≤1 across center position, confirmed stroke direction and MACD sign. Non-overlapping samples every ${c.horizon} bars. ${c.samples < 20 ? 'Fewer than 20 samples: descriptive only, with no future probability estimate.' : 'Historical frequencies without independent out-of-sample calibration.'} The interval is the 95% Wilson interval for the upward frequency.` },
+    calibration: { ...c, method: `${c.windowBars===undefined?'':'Window: latest '+c.windowBars+' valid closed bars. '}Rolling prefixes; three-factor distance ≤1 across center position, confirmed stroke direction and MACD sign. Non-overlapping samples every ${c.horizon} bars. ${c.samples < 20 ? 'Fewer than 20 samples: descriptive only, with no future probability estimate.' : 'Historical frequencies without independent out-of-sample calibration.'} The interval is the 95% Wilson interval for the upward frequency.` },
     warnings: analysis.warnings.map(warningEn),
     ruleVersion: analysis.ruleVersion.replace('2007-09-18新笔', '2007-09-18 new-stroke rules').replace('第62课旧笔', 'lesson 62 old-stroke rules').replace('仅已收盘K线', 'closed bars only'),
     ...(tradePlans ? { tradePlans } : {}),

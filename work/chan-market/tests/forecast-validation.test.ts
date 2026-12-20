@@ -20,13 +20,24 @@ const normal=()=>[bar(0,99,100,98,99),bar(1,99,103,98,101),bar(2,101,105,100,103
 
 test('current forecast validation charges both sides and enters only after confirmation',()=>{
   const out=simulateFrozenForecast(observation(),data(normal()),{feeBps:10,slippageBps:10});
-  assert.equal(out.status,'closed');assert.equal(out.entryIndex,2);assert.equal(out.exitReason,'target2');
-  const entry=101*1.001,exit=120*.999,net=exit-entry-(entry+exit)*.001;
+  assert.equal(out.status,'closed');assert.equal(out.entryIndex,2);assert.equal(out.exitReason,'target1');
+  const entry=101*1.001,exit=110*.999,net=exit-entry-(entry+exit)*.001;
   assert.ok(Math.abs(out.netReturnPct!-net/entry*100)<1e-10);assert.ok(Math.abs(out.netR!-net/(entry-90))<1e-10);
 });
 test('a gapped opening outside the band is skipped and never filled at a later favorable price',()=>{
   const rows=normal();rows[2]=bar(2,106,107,100,101);rows[3]=bar(3,101,122,100,119);
   const out=simulateFrozenForecast(observation(),data(rows));assert.equal(out.status,'skipped-entry');assert.equal(out.entryPrice,undefined);assert.equal(out.netR,undefined);
+});
+test('long and short exit in full at TP1 even when the later stop is hit before TP2',()=>{
+  for(const buy of [true,false]) {
+    const rows=buy?normal():[bar(0,103,104,102,103),bar(1,103,104,100,101),bar(2,101,105,100,101)];
+    rows[2]=buy?bar(2,101,110,100,109):bar(2,101,103,92,93);
+    rows[3]=buy?bar(3,109,109,88,90):bar(3,93,114,93,112);
+    const expected=side(buy).targets[0].price;
+    const out=simulateFrozenForecast(observation(buy),data(rows),{feeBps:0,slippageBps:0});
+    assert.equal(out.status,'closed');assert.equal(out.exitIndex,2);assert.equal(out.exitReason,'target1');assert.equal(out.exitPrice,expected);
+    assert.equal(out.netR,(buy?1:-1)*(expected-101)/11);
+  }
 });
 test('an adverse overnight gap exits at the worse opening, not the stale stop price',()=>{
   const rows=normal();rows[3]=bar(3,80,85,78,82);
@@ -42,7 +53,7 @@ test('post-entry stop and target on a coarse bar without minute evidence has no 
   assert.equal(stats.ambiguousExits,1);assert.equal(stats.completed,0);assert.equal(stats.meanNetR,null);
 });
 const minuteFixture=(buy=true)=>{
-  const p=side(buy),stop=p.invalidationPrice,target=p.targets[1].price;
+  const p=side(buy),stop=p.invalidationPrice,target=p.targets[0].price;
   const rows=buy?normal():[bar(0,103,104,102,103),bar(1,103,104,100,101),bar(2,101,105,100,101)];
   const parent=rows[2]=bar(2,101,Math.max(stop,target)+1,Math.min(stop,target)-1,101);
   const primary=data(rows);
@@ -56,8 +67,8 @@ test('both long and short dual touches follow the first evidenced minute and cha
     minutes.candles[buy===firstTarget?14:3].low=parent.low;
     const o=simulateFrozenForecast(observation(buy),primary,{feeBps:1,slippageBps:2},2,minutes);
     assert.equal(o.status,'closed');assert.equal(o.intrabarResolution,'minute');assert.equal(o.exitAt,parent.time+4*60);
-    assert.equal(o.exitReason,firstTarget?'target2':'stop');
-    const raw=firstTarget?side(buy).targets[1].price:side(buy).invalidationPrice;
+    assert.equal(o.exitReason,firstTarget?'target1':'stop');
+    const raw=firstTarget?side(buy).targets[0].price:side(buy).invalidationPrice;
     assert.equal(o.exitPrice,raw*(1-(buy?1:-1)*.0002));
     assert.equal(summarizeForecastValidation([o]).minuteResolved,1);
   }
@@ -96,7 +107,7 @@ test('the opening determines order on a dual-touch parent or minute that gaps be
   assert.equal(o.exitReason,'gap-stop');assert.equal(o.exitPrice,parent.low);
   primary.candles[2]=bar(2,101,105,100,103);primary.candles[3]=bar(3,121,125,85,100);
   o=simulateFrozenForecast(observation(),primary,{feeBps:0,slippageBps:0});
-  assert.equal(o.exitReason,'target2');assert.equal(o.exitPrice,120);
+  assert.equal(o.exitReason,'target1');assert.equal(o.exitPrice,110);
 });
 test('end-labelled A-share minute evidence skips lunch on a full trading day and excludes delayed, incomplete data',()=>{
   const {primary,parent}=minuteFixture(),t=Date.UTC(2025,0,2,1,30)/1000;
@@ -105,9 +116,9 @@ test('end-labelled A-share minute evidence skips lunch on a full trading day and
   parent.time=t;const bars=Array.from({length:240},(_,i)=>({...parent,time:t+((i<120?i:i+90)+1)*60,high:102,low:100}));
   bars[125].high=parent.high;bars[145].low=parent.low;
   const minutes:MarketData={...primary,interval:'1m',candles:bars};
-  assert.deepEqual(createMinuteExitResolver(primary,minutes)(parent,true,90,120),{resolution:'minute',reason:'target2',price:120,availableAt:bars[125].time+120});
-  assert.equal(createMinuteExitResolver(primary,{...minutes,candles:bars.slice(0,-1)})(parent,true,90,120).resolution,'incomplete-minutes');
-  assert.equal(createMinuteExitResolver({...primary,interval:'1w'},minutes)(parent,true,90,120).resolution,'unsupported-period');
+  assert.deepEqual(createMinuteExitResolver(primary,minutes)(parent,true,90,110),{resolution:'minute',reason:'target',price:110,availableAt:bars[125].time+120});
+  assert.equal(createMinuteExitResolver(primary,{...minutes,candles:bars.slice(0,-1)})(parent,true,90,110).resolution,'incomplete-minutes');
+  assert.equal(createMinuteExitResolver({...primary,interval:'1w'},minutes)(parent,true,90,110).resolution,'unsupported-period');
 });
 test('confirmation plus a target/stop in the same bar is ambiguous before any entry',()=>{
   for(const row of [bar(1,99,111,98,101),bar(1,99,103,89,101)]) {
@@ -118,7 +129,7 @@ test('confirmation plus a target/stop in the same bar is ambiguous before any en
 test('short modeled cash flows apply adverse entry and exit slippage in the proper directions',()=>{
   const rows=[bar(0,103,104,102,103),bar(1,103,104,100,101),bar(2,101,104,99,100),bar(3,100,101,80,81)];
   const out=simulateFrozenForecast(observation(false),data(rows),{feeBps:10,slippageBps:10});
-  const entry=101*.999,exit=82*1.001,net=entry-exit-(entry+exit)*.001;
+  const entry=101*.999,exit=92*1.001,net=entry-exit-(entry+exit)*.001;
   assert.equal(out.status,'closed');assert.ok(Math.abs(out.netR!-net/(112-entry))<1e-10);
 });
 test('window boundaries separate no-next-bar, unresolved positions and completed outcomes',()=>{
@@ -158,7 +169,7 @@ test('A-share next-session exit may be modeled while retaining market restrictio
   const rows=normal().map((b,i)=>({...b,time:Date.UTC(2025,0,2+i,1,30)/1000}));
   const d={...data(rows),instrument:{...data(rows).instrument,market:'cn' as const},interval:'1d' as const,source:'东方财富'};
   const out=simulateFrozenForecast({...observation(),publishedAt:candleAvailableAt(rows[0],'cn','1d')},d);
-  assert.equal(out.status,'closed');assert.equal(out.exitReason,'target2');
+  assert.equal(out.status,'closed');assert.equal(out.exitReason,'target1');
 });
 test('single-position selection rejects overlap by publication order, regardless of future returns',()=>{
   const first:ForecastValidationOutcome={id:'first',side:'long',publishedAt:1,status:'closed',entryAt:3,entryPrice:100,exitAt:8,netReturnPct:-10,netR:-1,shadowAccepted:true,duplicateGeometry:false,reason:'fixture'};

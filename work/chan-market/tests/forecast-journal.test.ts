@@ -124,6 +124,23 @@ test('ambiguous same-bar stop/target is excluded from net outcome statistics',()
 test('missed gap entry never counts as a confirmed observation',()=>{
   const result=advanceForecastJournal(start(),data([initial,candle(t+3600,105,104,106)]),t+7200).journal;
   assert.equal(result.records[0].status,'missed');assert.equal(forecastStats(result.records).confirmed,0);
+  assert.deepEqual(result.records[0].events[0].entryEvidence,{
+    side:'long',closePrice:105,lowPrice:104,highPrice:106,zoneLow:102,zoneHigh:103,
+    triggerPrice:102,stopPrice:95,targetPrice:110,hitStop:false,hitTarget:false,
+  });
+});
+test('pre-entry ambiguous events preserve exactly the stop or target touched by the confirming bar',()=>{
+  for(const [low,high,hitStop,hitTarget] of [[95,103,true,false],[101,110,false,true],[95,110,true,true]] as const){
+    const result=advanceForecastJournal(start(),data([initial,candle(t+3600,102.5,low,high)]),t+7200);
+    const event=result.events[0];
+    assert.equal(event.type,'ambiguous');
+    assert.deepEqual(event.entryEvidence,{
+      side:'long',closePrice:102.5,lowPrice:low,highPrice:high,zoneLow:102,zoneHigh:103,
+      triggerPrice:102,stopPrice:95,targetPrice:110,hitStop,hitTarget,
+    });
+    const stored=JSON.stringify(result.journal);
+    assert.deepEqual(readForecastJournal({getItem:()=>stored,setItem:()=>{}}),result.journal);
+  }
 });
 test('provider and adjustment changes cannot update previous-source records',()=>{
   const changed={...data([initial,candle(t+3600,102.5,101,103)]),adjustment:'adjusted'};
@@ -209,6 +226,8 @@ test('a target wick before the entry close is a missed observation and cannot la
   const bars=[initial,candle(t+3600,100,99,111),candle(t+7200,102.5,101,103),candle(t+10800,119,115,121)];
   const r=advanceForecastJournal(start(),data(bars),t+14400);
   assert.equal(r.journal.records[0].status,'missed');assert.equal(r.events.length,1);
+  assert.equal(r.events[0].entryEvidence?.hitTarget,true);
+  assert.equal(r.events[0].entryEvidence?.closePrice,100);
   const stats=forecastStats(r.journal.records);assert.equal(stats.confirmed,0);assert.equal(stats.resolved,0);assert.equal(stats.netMeanPct,null);
 });
 

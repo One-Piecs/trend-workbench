@@ -44,6 +44,16 @@ test('US minute volume compares local session slots across DST and excludes open
   assert.equal(volume.participation,'expanded');assert.equal(volume.benchmark,'same-session-slot');
 });
 
+test('Hong Kong four-hour volume compares full morning buckets separately from a half trading day',()=>{
+  const mornings=['12-17','12-18','12-21','12-22','12-23','12-24','12-28'];
+  const rows=mornings.map(date=>bar(epoch('2026-'+date+'T09:30:00+08:00'),101,date==='12-24'?20:100));
+  const context={market:'hk',interval:'4h'} as const;
+  assert.equal(evaluateRelativeVolume(rows.slice(0,-1),context).status,'insufficient');
+  const full=evaluateRelativeVolume(rows,context);
+  assert.equal(full.samples,5);
+  assert.equal(full.ratio,1);
+});
+
 test('stock same-day observations and other intraday slots cannot fill missing daily samples',()=>{
   const candles=Array.from({length:40},(_,i)=>bar(epoch('2026-02-24T01:30:00Z')+i*60,101,100));
   const volume=evaluateRelativeVolume(candles,{market:'cn',interval:'1m'});

@@ -50,5 +50,5 @@ export interface MarketForecast {
   direction:ForecastDirection;reasonCodes:ForecastReasonCode[];noticeCodes:ForecastNoticeCode[];
   support:ForecastLevel|null;resistance:ForecastLevel|null;long:ForecastSide;short:ForecastSide;
 }
-/** Monitor callers may keep the raw current bar independently; a forecast never stores a position. */
+/** The chart may keep the raw current bar independently; a forecast never stores a position. */
 export type ForecastCandle=Pick<Candle,'time'|'close'|'closed'>;

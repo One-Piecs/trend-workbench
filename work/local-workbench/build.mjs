@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { themeInitScript } from '../chan-market/lib/workbench-themes.ts';
+import { themeInitScript, workbenchThemes } from '../chan-market/lib/workbench-themes.ts';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const repo=path.resolve(here,'../chan-market');
@@ -37,15 +37,31 @@ const validationSummary={available:false,matchesInstalledBuild:false};
 await writeFile(path.join(app,'public/forecast-validation.json'),JSON.stringify(validationSummary));
 await copyFile(path.join(here,'network-bootstrap.mjs'),path.join(app,'network-bootstrap.mjs'));
 await copyFile(path.join(here,'history-cache.mjs'),path.join(app,'history-cache.mjs'));
-await writeFile(path.join(app,'public/index.html'),`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="theme-color" content="#ffffff"><script>${themeInitScript}</script><title>趋势判断工作台</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><noscript>请在此独立窗口中启用 JavaScript。</noscript><script type="module" src="/app.js"></script></body></html>`);
+// Keep the separate radar program intact and readable. Never sweep a working
+// directory (which might contain local settings or test fixtures) into a ZIP.
+const radarFiles=[
+  'LICENSE','package.json',
+  ...['address','ave','ave-collection','ave-settings','chart-risk','config','gecko-ohlcv',
+    'live-discovery','live-leads','local-store','main','outcomes','pool-identity',
+    'runtime-access','scanner','scoring','secondary','server','social','state','token-charts']
+    .map(name=>'src/'+name+'.mjs'),
+  'public/index.html','public/radar.css','public/token-chart.css',
+  ...['ave-referral','desktop-entry','radar','token-chart-datafeed','token-chart-ui',
+    'voice-alerts','voice-player','voice-ui'].map(name=>'public/'+name+'.mjs')
+].map(file=>'meme-radar/'+file);
+for(const file of radarFiles){
+  await mkdir(path.dirname(path.join(app,file)),{recursive:true});
+  await copyFile(path.join(here,file),path.join(app,file));
+}
+await writeFile(path.join(app,'public/index.html'),`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="${workbenchThemes[0].scheme}"><meta name="theme-color" content="${workbenchThemes[0].surface}"><script>${themeInitScript}</script><title>趋势判断工作台</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><noscript>请在此独立窗口中启用 JavaScript。</noscript><script type="module" src="/app.js"></script></body></html>`);
 const serverSource=(await readFile(path.join(here,'server.mjs'),'utf8')).replace('VERSION_FROM_PACKAGE', version);
 const placeholder="const buildId='unpackaged';";
 if(!serverSource.includes(placeholder))throw new Error('Missing desktop release identifier');
 const identity=createHash('sha256').update(serverSource);
-for(const file of ['market-data.mjs','network-bootstrap.mjs','history-cache.mjs','public/app.js','public/style.css','public/index.html',...audioFiles]){
+for(const file of ['market-data.mjs','network-bootstrap.mjs','history-cache.mjs','public/app.js','public/style.css','public/index.html',...audioFiles,...radarFiles]){
   identity.update(createHash('sha256').update(await readFile(path.join(app,file))).digest());
 }
 const buildId=identity.digest('hex');
 await writeFile(path.join(app,'server.mjs'),serverSource.replace(placeholder,`const buildId='${buildId}';`));
-await writeFile(path.join(app,'build-info.json'),JSON.stringify({version,buildId,port:43127}));
+await writeFile(path.join(app,'build-info.json'),JSON.stringify({version,buildId,port:43137}));
 console.log(`Built shared desktop assets in ${app}`);

@@ -27,7 +27,7 @@ function coverage(data,bars,requested){
 function cachePath(){
   const base=process.platform==='win32'?(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local')):
     process.platform==='darwin'?join(homedir(),'Library','Caches'):(process.env.XDG_CACHE_HOME||join(homedir(),'.cache'));
-  return join(base,'TrendWorkbench','history-v1.sqlite');
+  return join(base,'TrendWorkbenchPublicV3','history-v1.sqlite');
 }
 
 // A segment is an actual source response or pages connected by an exact

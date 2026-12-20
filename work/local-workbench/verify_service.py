@@ -1,12 +1,15 @@
 """Verify the locally served application from a relocated extraction directory."""
 import http.client
 import json
+import os
 import queue
 import re
 import socket
 import subprocess
 import threading
 import time
+import tempfile
+from urllib.parse import urlsplit
 
 
 def read_local(port, path):
@@ -23,9 +26,15 @@ def read_local(port, path):
 
 
 def check_server(resources, host_node, check_feed):
+    with tempfile.TemporaryDirectory(prefix="workbench-clean-home-") as home:
+        env = dict(os.environ, HOME=home, LOCALAPPDATA=home, XDG_CACHE_HOME=home, USERPROFILE=home)
+        run_server(resources, host_node, check_feed, env)
+
+
+def run_server(resources, host_node, check_feed, env):
     process = subprocess.Popen(
         [host_node, str(resources / "server.mjs"), "--port", "0", "--announce-ready"],
-        cwd=resources.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        cwd=resources.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
     )
     ready = queue.Queue()
     threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
@@ -50,6 +59,14 @@ def check_server(resources, host_node, check_feed):
             for sound in ("rifle", "cannon", "impact"):
                 assert read_local(port, f"/battle-audio/{sound}.wav")[:4] == b"RIFF"
             assert b"attribution" in read_local(port, "/battle-audio/credits.txt").lower()
+            radar = json.loads(read_local(port, "/api/meme-radar"))
+            assert radar == json.loads(read_local(port, "/api/meme-radar"))
+            url = urlsplit(radar["origin"])
+            assert url.scheme == "http" and url.hostname == "127.0.0.1" and url.port != port
+            assert json.loads(read_local(url.port, "/health"))["app"] == "trend-workbench-meme-radar"
+            assert b"radar.mjs" in read_local(url.port, "/")
+            status = json.loads(read_local(url.port, "/api/ave-status"))["ave"]
+            assert status["configured"] is False and status["hasStoredKey"] is False
             search = json.loads(read_local(port, "/api/search?market=commodity&q=WTI"))
             assert "CL=F" in json.dumps(search)
             report = json.loads(read_local(port, "/forecast-validation.json"))
@@ -72,6 +89,13 @@ def check_server(resources, host_node, check_feed):
         assert process.wait(timeout=15) == 0, "Service failed to exit after the final window closed"
         with socket.socket() as probe:
             assert probe.connect_ex(("127.0.0.1", port)) != 0, "Port remained in use"
+        for _ in range(50):
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", url.port)) != 0:
+                    break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("Radar remained active after the last window closed")
     finally:
         if process.poll() is None:
             process.terminate()

@@ -1,3 +1,4 @@
+import type { EntryView } from '@/lib/chart-forecast';
 import type { Interval } from '@/lib/market-types';
 import type { ForecastDirection, MarketForecast, ReadyForecastSide } from '@/lib/forecast-types';
 import type { Language } from '@/lib/language';
@@ -59,6 +60,18 @@ export function forecastSummary(forecast:MarketForecast,language:Language,dataFr
 export function forecastKind(side:ReadyForecastSide,language:Language):string {
   const names={breakout:['突破后做多','Buy after breakout'],pullback:['回踩后做多','Buy after pullback'],breakdown:['跌破后做空','Short after breakdown'],rebound:['反弹后做空','Short after rebound']} as const;
   return pick(language,names[side.kind][0],names[side.kind][1]);
+}
+export function forecastZoneLabel(side:ReadyForecastSide,language:Language):string {
+  const zones={breakout:['突破入场区间','Breakout zone'],breakdown:['跌破入场区间','Breakdown zone'],pullback:['回踩入场区间','Pullback zone'],rebound:['反弹入场区间','Rebound zone']} as const;
+  return pick(language,zones[side.kind][0],zones[side.kind][1])+(side.anchor.estimated?pick(language,'（估算）',' (est.)'):'');
+}
+export function entryDistance(view:EntryView,language:Language):string {
+  const dir=view.plan.side==='long'?pick(language,'做多','Long'):pick(language,'做空','Short');
+  const name=view.alternative?dir+pick(language,'备选',' alternative'):dir;
+  if(view.position==='inside')return name+pick(language,' · 已进入区间，待收盘确认',' · In zone, awaiting close');
+  const change=Math.abs(view.distance);
+  const distance=(change<.005?'<0.01':change.toFixed(2))+'%';
+  return name+pick(language,' · 距入场区间',' · To zone')+' '+(view.position==='above'?pick(language,'向下','down'):pick(language,'向上','up'))+' '+distance;
 }
 export function forecastCondition(side:ReadyForecastSide,language:Language,format:(price:number)=>string):string {
   const trigger=format(side.triggerPrice);

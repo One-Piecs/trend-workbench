@@ -2,6 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { marketDisplayText, marketLoadErrorText, marketVenueSuffix, translateMarketText, translateInstrumentName } from '../lib/market-i18n.ts';
 
+test('futures notices retain contract, settlement, interval and coverage information in English',()=>{
+  const cases:[string,RegExp][]=[
+    ['香港交易所 · HSI 近月最终日报',/front-month HSI futures/],
+    ['港交所最终日报 · 盘后更新 · 收盘栏为每日结算价',/after the session.*daily settlement/],
+    ['当前15分钟源覆盖87根完整4小时区间，分时历史受来源窗口限制。',/15-minute feed covers 87 complete four-hour bars/],
+    ['本次有3个交易日缺少可核对的期货终报，已跳过。',/3 trading days/],
+    ['Bybit 永续成交行情 · BTCUSDT',/Bybit perpetual trade data · BTCUSDT/],
+    ['USDT 线性永续合约 · 全天连续交易',/USDT linear perpetual contract/],
+    ['期货行情未通过日期时区核验。',/timezone/],
+  ];
+  for(const [notice,expected] of cases){
+    assert.match(marketDisplayText(notice,'en'),expected);
+    assert.doesNotMatch(marketDisplayText(notice,'en'),/[\u3400-\u9fff]/);
+    assert.equal(marketDisplayText(notice,'zh'),notice);
+  }
+});
+
 for (const language of ['zh', 'en'] as const) {
   test(`a finished spot request summarizes all failed providers once (${language})`, () => {
     const prefix = '现货行情暂不可用：';

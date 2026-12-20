@@ -68,7 +68,7 @@ function PeriodPane({period,primary,higher,cutoff,focus,onFocus,replaying}:PaneP
     },async()=>{
       if(ctrl.signal.aborted)return;
       try {
-        const saved=await fetchLinkedPeriod({instrument},period,AbortSignal.any([ctrl.signal,AbortSignal.timeout(4000)]),fetch,true);
+        const saved=await fetchLinkedPeriod({instrument},period,AbortSignal.any([ctrl.signal,AbortSignal.timeout(4000)]),undefined,true);
         if(!ctrl.signal.aborted)setRemote(last=>last&&Date.parse(last.asOf)>=Date.parse(saved.asOf)?last:saved);
       } catch { /* There may be no saved series yet. */ }
       if(!ctrl.signal.aborted)setFailed(true);
@@ -78,12 +78,12 @@ function PeriodPane({period,primary,higher,cutoff,focus,onFocus,replaying}:PaneP
   const feed=native??(sharedReplayParent?null:remote);
   const recent=useMemo(()=>feed?linkedBars(feed,Infinity):[],[feed]);
   const lastIndex=barAtTime(recent,at);
-  const first=feed?.candles[0]?.time??0;
+  const first=feed?.candles[0]?.time??NaN;
   const outsideSharedWindow=focus&&focus.period!==period&&lastIndex<0;
   const before=feed&&(outsideSharedWindow||!sharedReplayParent&&primary.interval!==period)&&(replaying||focus)&&lastIndex<count-1&&!feed.source.endsWith(SAME_SOURCE_AGGREGATION)
-    ?linkedHistoryCursor(period,first,at):0;
+    ?linkedHistoryCursor(period,first,at):NaN;
   const identity=feed?JSON.stringify(linkedIdentity(feed)):'';
-  const pageKey=before?identity+'|'+before:'';
+  const pageKey=Number.isFinite(before)?identity+'|'+before:'';
   const [archive,setArchive]=useState<{key:string;bars:Candle[];status:'ready'|'unsupported'|'error'}|null>(null);
   useEffect(()=>{
     if(!pageKey)return;
