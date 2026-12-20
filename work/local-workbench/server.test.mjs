@@ -230,8 +230,9 @@ test('--no-auto-exit keeps service running after /session disconnects until SIGT
 
     const exitPromise=once(srv.child,'exit',{signal:AbortSignal.timeout(5000)});
     srv.child.kill('SIGTERM');
-    const [code]=await exitPromise;
-    assert.equal(code,0);
+    const [code,signal]=await exitPromise;
+    if(process.platform==='win32'){assert.equal(code,null);assert.equal(signal,'SIGTERM');}
+    else{assert.equal(code,0);}
   }finally{
     await srv.stop();
     await rm(dir,{recursive:true,force:true});
@@ -248,8 +249,9 @@ test('TREND_WORKBENCH_NO_AUTO_EXIT=1 disables auto-exit and responds cleanly to 
 
     const exitPromise=once(srv.child,'exit',{signal:AbortSignal.timeout(5000)});
     srv.child.kill('SIGTERM');
-    const [code]=await exitPromise;
-    assert.equal(code,0);
+    const [code,signal]=await exitPromise;
+    if(process.platform==='win32'){assert.equal(code,null);assert.equal(signal,'SIGTERM');}
+    else{assert.equal(code,0);}
   }finally{
     await srv.stop();
     await rm(dir,{recursive:true,force:true});
