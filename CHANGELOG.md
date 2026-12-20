@@ -1,6 +1,6 @@
 # 更新日志（Changelog）
 
-本文件记录 `trend-workbench` 的主要功能变更与修复说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+本文件记录 `trend-workbench` 的主要功能变更与修复说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。Fork 独立发版说明与 OpenBar 风格 4 段版本号记录见 [CHANGELOG.fork.md](CHANGELOG.fork.md)。
 
 ## [Unreleased] - 2026-12-20（合并上游 V3 至 `feat/longbridge-hub-integration`）
 

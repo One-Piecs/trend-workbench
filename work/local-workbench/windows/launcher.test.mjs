@@ -54,7 +54,9 @@ test('Windows replaces only its own listening backend and an open window reconne
     const built=await readFile(script,'utf8'),buildId=built.match(/const buildId='([0-9a-f]{64})';/)[1];
     await writeFile(path.join(stage,'build-info.json'),JSON.stringify({port,buildId}));
     // Pre-upgrade releases used identical version strings but had no build ID.
-    await writeFile(script,built.replace('buildId,pid:process.pid','pid:process.pid'));
+    const stripped=built.replace(/buildId,\s*pid:process\.pid/,'pid:process.pid');
+    assert.notEqual(stripped,built,'Expected server.mjs health payload to include buildId and pid');
+    await writeFile(script,stripped);
     old=spawn(runtime,[script,'--port',String(port)],{windowsHide:true,stdio:'ignore'});
     await until(async()=>(await health())?.pid===old.pid);
     // Model the already-open window with the same EventSource as main.tsx.

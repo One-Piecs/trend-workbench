@@ -91,3 +91,19 @@ Ubuntu/Debian 等 Linux 服务器使用仓库根目录的 `deploy/linux/deploy.s
   - 美股（含盘前、盘后、夜盘）与港股在 Hub `usRealtime` / `hkRealtime` 就绪时优先走 Hub，并自动回退到 Longbridge CLI 或公开网页来源；
   - A 股仅在 Hub `/health` 确认拥有 A 股 LV1/LV2 实时权限（`cnRealtime: true`）时切换至 Hub；若 Hub 仅为 `CN_Basic` / `Delay` 延迟行情（`cnRealtime: false`），则自动跳过 Hub 并继续沿用东方财富 / 腾讯 / 新浪公开源。
 - **Longbridge CLI 后备方案**：若未部署 `longbridge-hub` 但本机安装并登录了 [Longbridge CLI](https://open.longbridge.com/docs/cli/install)（`longbridge auth login`），本地服务仍会自动启用 Longbridge CLI 美股夜盘支持；可用 `TREND_WORKBENCH_LONGBRIDGE_KLINE=1` / `0` 显式开关。Longbridge 历史 K 线按标的配额计费，详见其官方文档。
+
+## GitHub Actions CI 与 Fork 自动发版（OpenBar 规范）
+
+仓库遵循 `One-Piecs/OpenBar` 的 Fork 版本与发版规范，保留上游 `build-macos.yml` / `verify-macos.yml` 原样以减少合并冲突：
+
+- **版本号与标签格式**：`<上游基础版本>.<YYYYMMDDHHMM>`（北京时间，例如 `3.0.0.202612201930`），对应 Git 标签 `v3.0.0.202612201930`（匹配 `v*.*.*.*`）、发布提交 `Release v<version>` 及 Release 标题 `Trend Workbench v<version>`。
+- **发布说明**：在 [CHANGELOG.fork.md](../../CHANGELOG.fork.md) 顶部的 `## 未发布` 下维护改动，发版时自动晋升为 `## <version> (基于上游 v<base>)` 并写入 GitHub Release 正文。
+- **CI（`.github/workflows/ci.yml`）**：在 `ubuntu-latest` 与 `windows-latest` 上执行 `npm ci`、`typecheck`、`chan-market` 单元测试、共享桌面资产构建、`local-workbench`（含 Windows `launcher.test.mjs`）、`meme-radar` 测试、`verify_service.py` 冒烟校验及 `tools/test_release_meta.py`；在 Linux 非 `main` 分支额外执行 `tools/release.sh --dry-run`。
+- **Release（`.github/workflows/release.yml`）**：支持推送 `v*.*.*.*` 标签或手动 `workflow_dispatch`（禁止在自动同步上游的 `main` 分支发版）。并行构建并验收 `Trend-Workbench-v<version>-macos-arm64.zip` 与 `Trend-Workbench-v<version>-windows-x64.zip`（含包内 `build-info.json` 与 macOS `Info.plist` 版本一致性检查），生成按文件名排序的 `SHA256SUMS` 并发布 GitHub Release。
+- **本地发版脚本（`tools/release.sh`）**：
+  ```sh
+  ./tools/release.sh --dry-run     # 校验版本号、分支与 CHANGELOG.fork.md（不改文件）
+  ./tools/release.sh --build-only  # 仅在 Apple 芯片 macOS 本地构建并验收带 4 段版本号的 ZIP
+  ./tools/release.sh --watch       # 更新元数据、提交打标、原子推送并等待 Release workflow 完成
+  ```
+  打包时也可通过环境变量 `TREND_WORKBENCH_VERSION` 显式注入构建版本号。

@@ -1,0 +1,352 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*.*"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Upstream ref used to read base version (for example main)
+        required: true
+        default: main
+        type: string
+      version:
+        description: Optional explicit version override (defaults to <base>.<YYYYMMDDHHMM>)
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish release as Latest after uploads succeed
+        required: true
+        default: true
+        type: boolean
+      skip_tests:
+        description: Skip full test suite before building
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare and verify
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[local-release]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      base_version: ${{ steps.meta.outputs.base_version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      publish: ${{ steps.meta.outputs.publish }}
+      skip_tests: ${{ steps.meta.outputs.skip_tests }}
+      needs_commit: ${{ steps.meta.outputs.needs_commit }}
+      source_ref: ${{ steps.meta.outputs.source_ref }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+          cache: 'npm'
+          cache-dependency-path: work/chan-market/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Resolve version and release notes
+        id: meta
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          set -euo pipefail
+          SOURCE_REF="$(git rev-parse HEAD)"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              echo "::error::Fork releases cannot be dispatched from main (auto-synced with upstream). Select a fork branch such as release/fork."
+              exit 1
+            fi
+            git fetch --no-tags origin "$BASE_REF"
+            BASE_VERSION="$(python3 tools/release_meta.py resolve-base --ref FETCH_HEAD)"
+            VERSION="$(python3 tools/release_meta.py compute-version --base-version "$BASE_VERSION" --version "$INPUT_VERSION")"
+            TAG="v${VERSION}"
+            if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+              echo "::error::Tag ${TAG} already exists on origin."
+              exit 1
+            fi
+            TMP_CL="${RUNNER_TEMP}/CHANGELOG.fork.tmp.md"
+            cp CHANGELOG.fork.md "$TMP_CL"
+            python3 tools/release_meta.py prepare-notes \
+              --changelog "$TMP_CL" \
+              --version "$VERSION" \
+              --base-version "$BASE_VERSION" \
+              --out "$NOTES_FILE" \
+              --promote
+            NEEDS_COMMIT="true"
+            PUBLISH_FLAG="${INPUT_PUBLISH:-true}"
+            SKIP_TESTS_FLAG="${INPUT_SKIP_TESTS:-false}"
+          else
+            if [[ ! "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag ${REF_NAME} must match v<X>.<Y>.<Z>.<YYYYMMDDHHMM>."
+              exit 1
+            fi
+            TAG="$REF_NAME"
+            VERSION="${TAG#v}"
+            BASE_VERSION="${VERSION%.*}"
+            python3 tools/release_meta.py verify-package-version --version "$VERSION"
+            python3 tools/release_meta.py prepare-notes \
+              --changelog CHANGELOG.fork.md \
+              --version "$VERSION" \
+              --out "$NOTES_FILE"
+            NEEDS_COMMIT="false"
+            PUBLISH_FLAG="true"
+            SKIP_TESTS_FLAG="false"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "base_version=${BASE_VERSION}"
+            echo "tag=${TAG}"
+            echo "publish=${PUBLISH_FLAG}"
+            echo "skip_tests=${SKIP_TESTS_FLAG}"
+            echo "needs_commit=${NEEDS_COMMIT}"
+            echo "source_ref=${SOURCE_REF}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run full test suite
+        if: steps.meta.outputs.skip_tests != 'true'
+        env:
+          TREND_WORKBENCH_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm ci --prefix work/chan-market --ignore-scripts --no-audit --no-fund
+          npm run typecheck --prefix work/chan-market
+          npm test --prefix work/chan-market
+          npm run build --prefix work/chan-market
+          node --test work/local-workbench/network-bootstrap.test.mjs work/local-workbench/history-cache.test.mjs work/local-workbench/watchlist-sync.test.mjs work/local-workbench/longbridge-hub-stream.test.mjs work/local-workbench/server.test.mjs work/local-workbench/windows/launcher.test.mjs
+          node --test work/local-workbench/meme-radar/tests/public-radar.test.mjs
+          python3 -m unittest discover -s tools -p 'test_*.py' -v
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          retention-days: 1
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (arm64)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+          cache: 'npm'
+          cache-dependency-path: work/chan-market/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build, ad-hoc sign, and verify macOS archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          npm ci --prefix work/chan-market --ignore-scripts --no-audit --no-fund
+          python3 work/local-workbench/fetch_runtime.py darwin-arm64 .build/node-mac
+          bash work/local-workbench/macos/build-native.sh .build/TrendWorkbench
+          ARCHIVE="dist/Trend-Workbench-v${VERSION}-macos-arm64.zip"
+          TREND_WORKBENCH_VERSION="${VERSION}" python3 work/local-workbench/macos/package_app.py \
+            --launcher .build/TrendWorkbench \
+            --node-dir .build/node-mac \
+            --output "$ARCHIVE"
+          python3 work/local-workbench/macos/verify_archive.py "$ARCHIVE"
+          python3 tools/release_meta.py verify-archive-version --archive "$ARCHIVE" --version "${VERSION}" --platform macos
+          shasum -a 256 "$ARCHIVE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/Trend-Workbench-v${{ needs.prepare.outputs.version }}-macos-arm64.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+          cache: 'npm'
+          cache-dependency-path: work/chan-market/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build and verify Windows archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SKIP_TESTS: ${{ needs.prepare.outputs.skip_tests }}
+        run: |
+          set -euo pipefail
+          npm ci --prefix work/chan-market --ignore-scripts --no-audit --no-fund
+          if [ "$SKIP_TESTS" != "true" ]; then
+            node --test work/local-workbench/windows/launcher.test.mjs
+          fi
+          python work/local-workbench/fetch_runtime.py win-x64 .build/node-win
+          ARCHIVE="dist/Trend-Workbench-v${VERSION}-windows-x64.zip"
+          TREND_WORKBENCH_VERSION="${VERSION}" python work/local-workbench/windows/package_windows.py \
+            --node-dir .build/node-win \
+            --output "$ARCHIVE"
+          python work/local-workbench/windows/verify_archive.py "$ARCHIVE"
+          python tools/release_meta.py verify-archive-version --archive "$ARCHIVE" --version "${VERSION}" --platform windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/Trend-Workbench-v${{ needs.prepare.outputs.version }}-windows-x64.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || needs.prepare.outputs.source_ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist/release
+
+      - name: Verify staged artifacts and write SHA256SUMS
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          MAC_ZIP="dist/release/Trend-Workbench-v${VERSION}-macos-arm64.zip"
+          WIN_ZIP="dist/release/Trend-Workbench-v${VERSION}-windows-x64.zip"
+          NOTES_FILE="dist/release/release-notes.md"
+          test -f "$MAC_ZIP"
+          test -f "$WIN_ZIP"
+          test -f "$NOTES_FILE"
+          python3 tools/release_meta.py write-sha256sums --out dist/release/SHA256SUMS "$MAC_ZIP" "$WIN_ZIP"
+          ls -la dist/release
+          cat dist/release/SHA256SUMS
+
+      - name: Commit and push version bump for workflow_dispatch
+        if: needs.prepare.outputs.needs_commit == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BASE_VERSION: ${{ needs.prepare.outputs.base_version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE_REF: ${{ needs.prepare.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_REF" ]; then
+            echo "::error::Branch ${GITHUB_REF_NAME} moved while building (expected ${SOURCE_REF}, got $(git rev-parse HEAD)). Re-run the release workflow."
+            exit 1
+          fi
+          python3 tools/release_meta.py bump-version --version "$VERSION"
+          python3 tools/release_meta.py prepare-notes \
+            --changelog CHANGELOG.fork.md \
+            --version "$VERSION" \
+            --base-version "$BASE_VERSION" \
+            --out "$RUNNER_TEMP/release-notes-check.md" \
+            --promote
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add work/chan-market/package.json work/chan-market/package-lock.json CHANGELOG.fork.md
+          git commit -m "Release ${TAG}"
+          git tag -a "${TAG}" -m "Trend Workbench ${TAG}"
+          git push --atomic origin "HEAD:refs/heads/${GITHUB_REF_NAME}" "${TAG}"
+
+      - name: Create and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BASE_VERSION: ${{ needs.prepare.outputs.base_version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+        run: |
+          set -euo pipefail
+          MAC_ZIP="dist/release/Trend-Workbench-v${VERSION}-macos-arm64.zip"
+          WIN_ZIP="dist/release/Trend-Workbench-v${VERSION}-windows-x64.zip"
+          SHA_FILE="dist/release/SHA256SUMS"
+          NOTES_FILE="dist/release/release-notes.md"
+
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --draft --verify-tag --title "Trend Workbench ${TAG}" --notes-file "${NOTES_FILE}"
+          fi
+
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
+            "$MAC_ZIP" "$WIN_ZIP" "$SHA_FILE"
+
+          if [ "$PUBLISH" = "true" ]; then
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
+          fi
+
+          URL="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json url --jq .url)"
+          {
+            echo "## Trend Workbench ${TAG}"
+            echo ""
+            echo "- Release: ${URL}"
+            echo "- Version: \`${VERSION}\` (base: \`${BASE_VERSION}\`)"
+            echo "- Published: \`${PUBLISH}\`"
+            echo ""
+            echo "### Assets"
+            echo "- \`$(basename "$MAC_ZIP")\`"
+            echo "- \`$(basename "$WIN_ZIP")\`"
+            echo "- \`SHA256SUMS\`"
+            echo ""
+            echo '```text'
+            cat "$SHA_FILE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

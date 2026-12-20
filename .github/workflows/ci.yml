@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - release/fork
+      - feat/longbridge-hub-integration
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+          cache: 'npm'
+          cache-dependency-path: work/chan-market/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Select Python executable
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            echo "PY=python" >> "$GITHUB_ENV"
+          else
+            echo "PY=python3" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install dependencies
+        shell: bash
+        run: npm ci --prefix work/chan-market --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck
+        shell: bash
+        run: npm run typecheck --prefix work/chan-market
+
+      - name: Run chan-market unit tests
+        shell: bash
+        run: npm test --prefix work/chan-market
+
+      - name: Build shared desktop assets
+        shell: bash
+        run: npm run build --prefix work/chan-market
+
+      - name: Run local-workbench tests
+        shell: bash
+        run: node --test work/local-workbench/network-bootstrap.test.mjs work/local-workbench/history-cache.test.mjs work/local-workbench/watchlist-sync.test.mjs work/local-workbench/longbridge-hub-stream.test.mjs work/local-workbench/server.test.mjs work/local-workbench/windows/launcher.test.mjs
+
+      - name: Run meme-radar tests
+        shell: bash
+        run: node --test work/local-workbench/meme-radar/tests/public-radar.test.mjs
+
+      - name: Smoke-verify shared server
+        shell: bash
+        run: |
+          "$PY" -c "from pathlib import Path; import shutil, sys; sys.path.insert(0, 'work/local-workbench'); from verify_service import check_server; check_server(Path('outputs/shared').resolve(), shutil.which('node'), False)"
+
+      - name: Run release metadata tests
+        shell: bash
+        run: |
+          "$PY" -m unittest discover -s tools -p 'test_*.py' -v
+
+      - name: Check fork release dry-run
+        if: runner.os == 'Linux' && github.ref_name != 'main' && hashFiles('CHANGELOG.fork.md') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          bash tools/release.sh --base-ref origin/main --dry-run

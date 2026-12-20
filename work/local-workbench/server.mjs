@@ -346,8 +346,7 @@ const requestHandler=async(req,res)=>{
       return json(res,200,{
         app:'trend-workbench',
         version:'VERSION_FROM_PACKAGE',
-        buildId,
-        pid:process.pid,
+        buildId,pid:process.pid,
         activeWindows:windows.size,
         autoExit,
         longbridge:process.env.TREND_WORKBENCH_LONGBRIDGE_KLINE==='1',
