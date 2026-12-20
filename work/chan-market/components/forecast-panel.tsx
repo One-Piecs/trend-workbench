@@ -1,16 +1,16 @@
 import type { MarketForecast, ReadyForecastSide } from '@/lib/forecast-types';
 import { useLanguage, type Language } from '@/lib/language';
 import { priceText } from './terminal-chart';
-import { forecastCondition, forecastKind, forecastSummary, forecastTargetLabel } from './forecast-copy';
+import { forecastCondition, forecastKind, forecastZoneLabel, forecastSummary, forecastTargetLabel } from './forecast-copy';
 import ForecastTitleText from './forecast-title-text';
 
 function ForecastLevels({side,language,alternative=false}:{side:ReadyForecastSide;language:Language;alternative?:boolean}) {
   const t=(zh:string,en:string)=>language==='zh'?zh:en;
   return <article className={`forecast-side ${side.side}${alternative?' alternative':''}`} data-testid={`forecast-side-${side.side}`}>
     <header><h3>{side.side==='long'?t('做多方案','Long setup'):t('做空方案','Short setup')}{alternative&&t(' · 备选',' · Alternative')}</h3><span>{forecastKind(side,language)}</span></header>
-    <div className="forecast-zone"><span>{t('入场区间','Entry zone')}</span><strong>{priceText(side.zoneLow)} – {priceText(side.zoneHigh)}</strong></div>
+    <div className="forecast-zone"><span>{forecastZoneLabel(side,language)}</span><strong>{priceText(side.zoneLow)} – {priceText(side.zoneHigh)}</strong></div>
     <div className="forecast-level-grid">
-      <div className="forecast-invalidation"><span>{t('止损价','Stop loss')}</span><strong>{priceText(side.invalidationPrice)}</strong></div>
+      <div className="forecast-invalidation"><span>{t('入场后止损','Stop after entry')}</span><strong>{priceText(side.invalidationPrice)}</strong></div>
       {side.targets.map((target,i)=><div key={i}><span>{forecastTargetLabel(i,target.estimated,language)}</span><strong>{priceText(target.price)}</strong></div>)}
     </div>
     <p className="forecast-condition">{forecastCondition(side,language,priceText)}</p>

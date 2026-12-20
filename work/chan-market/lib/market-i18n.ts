@@ -2,6 +2,54 @@ type Language = 'zh' | 'en';
 
 /** Keep numerical details, venue names and provider error codes in translated notices. */
 const phrases: [string,string][] = [
+  ['香港交易所 · HSI 近月最终日报','HKEX · Final daily report for front-month HSI futures'],
+  ['新浪期货 · 内地连续合约','Sina Futures · Mainland continuous contracts'],
+  ['近月合约；以港交所每日结算价为收盘栏，换月不复权','Front-month contract. The close is the HKEX daily settlement. Contract rolls are unadjusted.'],
+  ['来源连续合约 OHLC；换月衔接口径未核验','Provider OHLC for the continuous contract. The roll adjustment is unverified.'],
+  ['港交所最终日报 · 盘后更新 · 收盘栏为每日结算价','HKEX final daily report · Updated after the session · Close shows daily settlement'],
+  ['公开期货行情可能延迟 · 北京时间 · 收盘确认预留15分钟','Public futures data may be delayed · Beijing time · Candles are confirmed after a 15-minute allowance'],
+  ['近月期货按港交所终报取日夜两段的成交量和高低价。收盘栏使用每日结算价，次日早上8点起计入已确认历史。','Front-month highs, lows and volume cover the night and day sessions in the HKEX final report. The close uses daily settlement. The bar enters confirmed history at 08:00 Hong Kong time the next morning.'],
+  ['主连随来源换月，换月可能出现跳空。分时K线标签为周期结束时间，夜盘归属下一交易日。','The continuous contract rolls with the provider and may show price gaps. Intraday timestamps mark the end of each bar. Night sessions belong to the next trading day.'],
+  ['按交易日从夜盘起累计4个交易小时，休市时间不计入；仅在同源15分钟子线齐备时显示，尾段单列。','Four-hour bars count traded time from the first session of each trading day. Each bar requires complete 15-minute data from one feed. The shortened final interval is kept separately.'],
+  ['请选择已接入的期货或永续合约。','Choose a supported futures or perpetual contract.'],
+  ['内地期货源没有返回 K 线。','The mainland futures feed returned no candles.'],
+  ['内地期货行情暂时不可用。','Mainland futures data is temporarily unavailable.'],
+  ['此期货合约不提供该周期。','This futures contract does not offer the selected timeframe.'],
+  ['未取得可核对的期货K线。','No verifiable futures candles were available.'],
+  ['期货行情未通过日期时区核验。','The timezone of the futures data could not be verified.'],
+  ['港交所期货日报暂时不可用。','The HKEX daily futures report is temporarily unavailable.'],
+  ['未取得可核对的恒指期货最终日报。','No verifiable final Hang Seng Index futures reports were available.'],
+  ['部分港交所日报读取失败，请重试历史分页。','Some HKEX daily reports could not be retrieved. Retry loading the earlier page.'],
+  ['永续成交行情','perpetual trade data'],
+  ['USDT 线性永续合约 · 全天连续交易','USDT linear perpetual contract · Trades around the clock'],
+  ['永续合约K线包含重复的周期。','The perpetual feed returned duplicate candle periods.'],
+  ['永续行情源暂不可用。','The perpetual data provider is temporarily unavailable.'],
+  ['永续合约类型或结算币种无法核对。','The perpetual contract type or settlement currency could not be verified.'],
+  ['永续合约K线与所选标的不匹配。','These perpetual candles do not match the selected instrument.'],
+  ['永续合约K线格式无效。','The perpetual candle data has an invalid format.'],
+  ['未取得有效的永续合约K线。','No valid perpetual candles were available.'],
+  ['永续合约代码、周期或数量无效。','The perpetual contract code, timeframe or requested number of candles is invalid.'],
+  ['未能取得该 USDT 永续合约的行情，请稍后刷新。','Data for this USDT perpetual contract is unavailable. Refresh to try again.'],
+  ['历史K线游标无效。','The historical candle cursor is invalid.'],
+  ['请输入港股数字代码，例如 00700 或 0700.HK。','Enter a Hong Kong stock code, such as 00700 or 0700.HK.'],
+  ['港股报价暂时不可用。','The Hong Kong quote is temporarily unavailable.'],
+  ['公开行情可能延迟 · Asia/Hong_Kong · K线为周期起点','Public quotes may be delayed · Asia/Hong_Kong · Candle timestamps mark the start of each period'],
+  ['港股行情暂时无法取得，请重试。','Hong Kong data is temporarily unavailable. Please retry.'],
+  ['暂无有效港股K线，请更换周期。','No Hong Kong candles are available for this interval. Try another timeframe.'],
+  ['港股K线代码、交易所或币种无法核对。','The Hong Kong stock code, exchange or trading currency could not be verified.'],
+  ['港股数据缺少 OHLCV。','The Hong Kong feed is missing OHLCV data.'],
+  ['未取得该港股柜台的交易币种。','The trading currency for this Hong Kong counter could not be verified.'],
+  ['东方财富未返回匹配的港股行情。','Eastmoney returned no matching Hong Kong data.'],
+  ['腾讯未返回匹配的港股K线。','Tencent returned no matching Hong Kong candles.'],
+  ['4小时按港股交易时间累计，午休不计入，下午独立保留尾段。','Four-hour candles count trading time across the lunch break. The remainder of the afternoon forms a separate candle.'],
+  ['1小时按上午和下午分别聚合，上午最后半小时独立成线。','Hourly candles are grouped within each session. The last half hour of the morning forms a separate candle.'],
+  ['分时K线仅包括持续交易时段，午休和收市竞价单列时段不计入。','Intraday candles cover continuous trading sessions. The lunch break and separate closing auction are excluded.'],
+  ['来源OHLC（未使用调整收盘价）；成交量单位：股','Provider OHLC with original close prices. Volume is in shares.'],
+  ['30分钟聚合1小时','1-hour candles aggregated from 30-minute OHLC'],
+  ['东方财富 港股行情','Eastmoney Hong Kong equities'],
+  ['腾讯证券 港股行情','Tencent Hong Kong equities'],
+  ['Yahoo Finance 港股行情','Yahoo Finance Hong Kong equities'],
+  ['港股','Hong Kong equities'],
   ['请选择有效的市场。','Select a supported market.'],
   ['请选择黄金、白银或WTI原油期货。','Select gold, silver or WTI crude oil futures.'],
   ['Yahoo Finance 期货行情','Yahoo Finance futures data'],
@@ -216,6 +264,10 @@ export function marketLoadErrorText(message: string, language: Language): string
 export function translateInstrumentName(name: string, language: Language): string {
   if (language === 'zh') return name;
   const names: Record<string,string> = {
+    '沪铜主连':'Shanghai copper continuous futures','螺纹钢主连':'Steel rebar continuous futures','铁矿石主连':'Iron ore continuous futures','豆粕主连':'Soybean meal continuous futures',
+    '沪金主连（元/克）':'Shanghai gold continuous (CNY/g)','沪银主连（元/千克）':'Shanghai silver continuous (CNY/kg)','上海原油主连（元/桶）':'Shanghai crude oil continuous (CNY/bbl)',
+    '沪深300股指期货主连':'CSI 300 continuous futures','恒生指数期货近月':'Hang Seng front-month futures','标普500股指期货':'E-mini S&P 500 futures','纳斯达克100股指期货':'E-mini Nasdaq 100 futures',
+    '比特币永续合约':'Bitcoin perpetual','以太坊永续合约':'Ethereum perpetual',
     '黄金期货':'Gold futures','白银期货':'Silver futures','WTI原油期货':'WTI crude oil futures',
     '比特币 Bitcoin': 'Bitcoin', '以太坊 Ethereum': 'Ethereum', '狗狗币 Dogecoin': 'Dogecoin',
     '苹果 Apple': 'Apple', '微软 Microsoft': 'Microsoft', '英伟达 NVIDIA': 'NVIDIA',
@@ -228,6 +280,9 @@ export function translateInstrumentName(name: string, language: Language): strin
 export function translateMarketText(text: string, language: Language): string {
   if (language === 'zh' || !text) return text;
   let value = text
+    .replace(/当前15分钟源覆盖(\d+)根完整4小时区间，分时历史受来源窗口限制。/g, 'The current 15-minute feed covers $1 complete four-hour bars. Intraday history is limited by the provider.')
+    .replace(/本次有(\d+)个交易日缺少可核对的期货终报，已跳过。/g, 'Skipped $1 trading days without a verifiable final futures report.')
+    .replace(/已跳过(\d+)个缺少子K线的历史区间。/g, 'Skipped $1 historical intervals with missing source candles.')
     .replace(/已跳过(\d+)个覆盖不完整的历史区间或缺口区间。/g, 'Skipped $1 historical or gapped intervals with incomplete coverage.')
     .replace(/4小时有效K线仅(\d+)根，受来源分钟历史窗口限制，统计样本可能不足。/g, 'Only $1 valid 4-hour candles are available within the provider\'s intraday history window; the statistical sample may be insufficient.')
     .replace(/历史K线不足(\d+)根，暂不能进行结构分析。/g, 'Fewer than $1 historical candles are available; structure analysis cannot run yet.')

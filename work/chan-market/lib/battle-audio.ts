@@ -254,13 +254,18 @@ export class BattleAudio {
       this.tone(ctx,tossed,'triangle',640*pitch,340,.046,.14);
       return;
     }
-    if(tier==='air'){
-      this.tone(ctx,t,'triangle',245*pitch,920,.85,.36,.18);
-      this.burst(ctx,t+.14,540,2400,1.14,.81,.39);
-      this.tone(ctx,t+.80,'triangle',1110*pitch,150,.99,.36,.075);
+    if(tier==='atomic'||tier==='atomicHeavy'){
+      const fall=tier==='atomicHeavy'?1.278:1.103;
+      this.tone(ctx,t,'triangle',780*pitch,105,fall,.31,.12);
+      this.burst(ctx,t+.04,3000,440,fall-.04,.54,.24);
       return;
     }
-    const heavy=tier==='artillery',muzzle=t+(heavy?.63:.54);
+    const heavy=tier==='artilleryAir',muzzle=t+(heavy?.716:.54);
+    if(heavy){
+      // The single flyby shares the existing heavy report and master limiter.
+      this.burst(ctx,t,530,1900,1.06,.55,.34);
+      this.tone(ctx,t+1.06,'triangle',760*pitch,160,.77,.28,.06);
+    }
     const recorded=this.sample(ctx,'cannon',muzzle,heavy?.89:.60,1.14);
     if(!recorded)this.burst(ctx,muzzle,heavy?2540:3220,390,heavy?.26:.21,1.38);
     this.tone(ctx,muzzle,'triangle',heavy?290:345,68,heavy?.33:.24,.79);
@@ -278,7 +283,22 @@ export class BattleAudio {
       this.tone(ctx,t,'sine',186,60,.20,.61);
       return;
     }
-    const heavy=tier!=='armor';
+    if(tier==='atomic'||tier==='atomicHeavy'){
+      const giant=tier==='atomicHeavy';
+      const tail=giant?1.45:.86;
+      const recorded=this.sample(ctx,'impact',t,.42,.86,giant?.77:.92);
+      if(!recorded)this.burst(ctx,t,2400,480,.26,.96);
+      this.tone(ctx,t,'sine',giant?144:171,giant?36:52,tail,.89,.012);
+      this.burst(ctx,t+.035,920,110,tail,.90,.082);
+      // A second rolling wave distinguishes a giant blast by its decay.
+      // Dense trades retain the initial hit; omit optional overlapping echoes.
+      if(giant&&this.voices.size<32){
+        this.tone(ctx,t+.33,'triangle',180,61,.60,.48,.10);
+        this.burst(ctx,t+.51,680,145,.82,.44,.13);
+      }
+      return;
+    }
+    const heavy=tier==='artilleryAir';
     const recorded=this.sample(ctx,'impact',t,heavy?1.15:.70,1.20);
     if(!recorded)this.burst(ctx,t,heavy?2800:3300,350,heavy?.53:.33,1.65);
     this.tone(ctx,t,'triangle',heavy?295:355,82,heavy?.45:.29,.97);
@@ -287,10 +307,6 @@ export class BattleAudio {
     if(heavy){
       this.tone(ctx,t+.085,'triangle',185,68,.31,.58);
       this.burst(ctx,t+.15,1800,400,.24,.74);
-    }
-    if(tier==='air'){
-      this.burst(ctx,t+.205,2300,280,.39,1.22);
-      this.tone(ctx,t+.21,'triangle',222,60,.44,.77);
     }
   }
 }

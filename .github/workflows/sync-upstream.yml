@@ -1,0 +1,29 @@
+name: Sync Upstream Main
+
+on:
+  schedule:
+    # Run every 2 hours (at minute 15 UTC) to keep One-Piecs/trend-workbench:main synced with upstream.
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'One-Piecs/trend-workbench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sync main branch with upstream repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api \
+            --method POST \
+            "repos/${{ github.repository }}/merge-upstream" \
+            -f branch=main

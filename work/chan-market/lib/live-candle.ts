@@ -26,7 +26,7 @@ function validBar(bar: Candle): boolean {
     && bar.volume >= 0;
 }
 
-/** Both feeds report cumulative volume and extrema for the same bar.
+/** Both feeds report cumulative base-asset volume and extrema for the same bar.
  * Event/receipt times alone cannot order a REST refresh racing a socket snapshot. */
 function continuesBar(base: Candle, incoming: Candle, equity = false): boolean {
   if (incoming.open !== base.open || incoming.high < base.high || incoming.low > base.low || incoming.volume < base.volume) return false;
@@ -38,7 +38,7 @@ function continuesBar(base: Candle, incoming: Candle, equity = false): boolean {
 function fitsSnapshot(data: MarketData, update: LiveCandleUpdate): boolean {
   const tail = data.candles.at(-1);
   const equity = isLongbridgeEquityStream(data);
-  if ((data.instrument.market !== 'crypto' && !equity) || update.key !== liveCandleKey(data) || !tail || !validBar(update.candle)) return false;
+  if ((data.instrument.market !== 'crypto' && data.instrument.market !== 'perp' && !equity) || update.key !== liveCandleKey(data) || !tail || !validBar(update.candle)) return false;
   if (update.candle.time === tail.time) return tail.closed === false && continuesBar(tail, update.candle, equity);
   // If the previous REST bar is still forming or there is a hole, let REST fill
   // the boundary before replacing the active overlay. Never invent a closing bar.

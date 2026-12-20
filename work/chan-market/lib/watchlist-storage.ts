@@ -1,8 +1,7 @@
 import type { Instrument } from './market-types';
+import { isMarket } from './market-kinds.ts';
 
 export const WATCHLIST_STORAGE_KEY = 'chan-watchlist-v1';
-
-const VALID_MARKETS = new Set(['crypto', 'us', 'hk', 'cn', 'commodity']);
 
 export function parseWatchlist(value: unknown): Instrument[] | null {
   if (!Array.isArray(value)) return null;
@@ -13,7 +12,7 @@ export function parseWatchlist(value: unknown): Instrument[] | null {
     if (
       typeof item.id !== 'string'
       || typeof item.market !== 'string'
-      || !VALID_MARKETS.has(item.market)
+      || !isMarket(item.market)
       || typeof item.symbol !== 'string'
       || !item.symbol.trim()
       || typeof item.name !== 'string'

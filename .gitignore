@@ -13,3 +13,13 @@ __pycache__/
 .DS_Store
 vendor/
 signing-tools/
+*.sqlite*
+*.db
+*.pem
+*.key
+*.p12
+*.pfx
+**/*credentials*.json
+**/meme-radar/data/
+**/meme-radar/state/
+logs/

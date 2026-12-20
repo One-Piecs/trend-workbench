@@ -12,7 +12,7 @@ interface ParentPage {bars:Candle[]; failed:boolean}
 /** A replay cursor owns one parent window even when the comparison pane is closed. */
 export function useReplayHigher(primary:MarketData|null,liveHigher:HigherFeed|undefined,at:number|null):HigherFeed|undefined {
   const target=primary?higherInterval(primary.instrument.market,primary.interval):null;
-  const active=!!primary&&!!target&&at!==null&&at>0&&liveHigher?.status!=='imported';
+  const active=!!primary&&!!target&&at!==null&&Number.isFinite(at)&&liveHigher?.status!=='imported';
   const subscription=active?JSON.stringify([linkedIdentity(primary),primary.instrument.currency,target,primary.asOf]):'';
   const supplied=primary&&target&&isNativeReplayParent(primary,liveHigher?.data,target)?liveHigher.data:undefined;
   const [seed,setSeed]=useState<{key:string;data?:MarketData}|null>(null);
@@ -20,9 +20,9 @@ export function useReplayHigher(primary:MarketData|null,liveHigher:HigherFeed|un
   const native=supplied??(primary&&target&&isNativeReplayParent(primary,seeded?.data,target)?seeded.data:undefined);
   const recent=useMemo(()=>active&&native?linkedBars(native,Infinity):[],[active,native]);
   // One archive page supplies both the chart's 48 visible bars and the judgment's 35-bar minimum.
-  const before=active&&native&&barAtTime(recent,at)<47?linkedHistoryCursor(target,native.candles[0]?.time??0,at):0;
-  const identity=before&&native?JSON.stringify(linkedIdentity(native)):'';
-  const pageKey=before?identity+'|'+before:'';
+  const before=active&&native&&barAtTime(recent,at)<47?linkedHistoryCursor(target,native.candles[0]?.time??NaN,at):NaN;
+  const identity=Number.isFinite(before)&&native?JSON.stringify(linkedIdentity(native)):'';
+  const pageKey=Number.isFinite(before)?identity+'|'+before:'';
   const [archive,setArchive]=useState<{scope:string;pages:(ParentPage&{key:string})[]}|null>(null);
   const page=pageKey&&archive?.scope===subscription?archive.pages.find(p=>p.key===pageKey):undefined;
   useEffect(()=>{

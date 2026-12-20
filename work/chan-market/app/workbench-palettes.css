@@ -204,7 +204,7 @@ html[data-workbench-theme]:not([data-workbench-theme="mint"]) .trading-workspace
   & .card-top > span:first-child svg, & .replay-toolbar .return-live { color: var(--primary); }
   & .official-links a:hover { background: var(--selected); }
   & .market-menu .active-marker, & .sidebar-tabs button.active::after, & .outlook-tabs button.active::after { background: var(--primary); }
-  & .layer-toolbar button.active[aria-pressed="true"], & .watch-monitor-toggle.active {
+  & .layer-toolbar button.active[aria-pressed="true"] {
     background: var(--bench-button); border-color: var(--bench-button); color: var(--bench-button-ink);
   }
   & .layer-toolbar button.active[aria-pressed="true"]:hover { filter: brightness(1.09); }

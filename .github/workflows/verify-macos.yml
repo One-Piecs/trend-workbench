@@ -36,7 +36,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           open -n "$app"
           for attempt in {1..45}; do
-            if curl -fsS --max-time 2 http://127.0.0.1:43127/health 2>/dev/null | jq -e '.activeWindows > 0'; then
+            if curl -fsS --max-time 2 http://127.0.0.1:43137/health 2>/dev/null | jq -e '.activeWindows > 0'; then
               exit 0
             fi
             sleep 1

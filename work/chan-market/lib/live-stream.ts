@@ -1,8 +1,10 @@
 import type { CryptoProvider } from './crypto-sources';
 import type { Candle, Interval, MarketData } from './market-types';
+import {bybitIntervals,normalizePerpSymbol,perpSource,perpVenues} from './perp-catalog.ts';
 
 export interface CryptoLiveTarget {
   provider: CryptoProvider;
+  product?: 'linear-perpetual';
   symbol: string;
   /** Subscription symbol in the venue's own WebSocket notation. */
   pair: string;
@@ -30,10 +32,9 @@ const minutes: Record<Interval, number> = { '1m':1, '5m':5, '15m':15, '30m':30, 
 const candleChannels: Record<Interval, string> = {
   '1m':'1m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','4h':'4H','1d':'1Dutc','1w':'1Wutc','1M':'1Mutc',
 };
-const bybitPeriods: Record<Interval, string> = { '1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W','1M':'M' };
 const krakenAlias = (currency: string) => currency === 'BTC' ? 'XBT' : currency === 'DOGE' ? 'XDG' : currency;
 
-/** Only subscribe to the exact public spot history returned by the REST adapter, or Longbridge Hub stream. */
+/** Only subscribe to the exact instrument, product, venue, or Longbridge Hub stream returned by REST. */
 export function getLiveTarget({ instrument, interval, source }: Pick<MarketData, 'instrument'|'interval'|'source'>): LiveTarget | null {
   const { symbol, currency, exchange } = instrument;
   if ((instrument.market === 'us' || instrument.market === 'hk' || instrument.market === 'cn')
@@ -42,6 +43,12 @@ export function getLiveTarget({ instrument, interval, source }: Pick<MarketData,
     && source.startsWith('Longbridge ')
     && !source.includes('聚合4小时')) {
     return { provider: 'longbridge', market: instrument.market, symbol, pair: symbol, interval, source };
+  }
+  if(instrument.market==='perp'){
+    if(normalizePerpSymbol(symbol)!==symbol||instrument.id!=='perp:'+symbol||currency!=='USDT'||!Object.hasOwn(minutes,interval))return null;
+    const pair=symbol.split('-')[0];
+    const provider=(['bybit','binance'] as const).find(v=>exchange===perpVenues[v]&&source===perpSource(v,pair));
+    return provider?{provider,product:'linear-perpetual',symbol,pair,interval}:null;
   }
   if (instrument.market !== 'crypto' || instrument.id !== 'crypto:'+symbol || !Object.hasOwn(providers, exchange)
     || !Object.hasOwn(minutes, interval) || !/^[A-Z0-9]{4,30}$/.test(symbol) || !/^[A-Z0-9]+$/.test(currency)
@@ -57,14 +64,14 @@ export function getLiveTarget({ instrument, interval, source }: Pick<MarketData,
   return sourceIds.some(id => source === exchange+' 公共现货行情 · '+id) ? {provider, symbol, pair, interval} : null;
 }
 
-function streamConfig({ provider, pair, interval }: CryptoLiveTarget) {
+function streamConfig({ provider, pair, interval, product }: CryptoLiveTarget) {
   const channel = 'candle'+candleChannels[interval];
   switch (provider) {
-    case 'binance': return {url:'wss://data-stream.binance.vision/ws/'+pair.toLowerCase()+'@kline_'+interval};
+    case 'binance': return {url:(product==='linear-perpetual'?'wss://fstream.binance.com/market/ws/':'wss://data-stream.binance.vision/ws/')+pair.toLowerCase()+'@kline_'+interval};
     case 'okx': return {url:'wss://ws.okx.com:8443/ws/v5/business', request:{op:'subscribe',args:[{channel,instId:pair}]}, ping:'ping'};
     case 'bitget': return {url:'wss://ws.bitget.com/v2/ws/public', request:{op:'subscribe',args:[{instType:'SPOT',channel,instId:pair}]}, ping:'ping'};
     case 'kraken': return {url:'wss://ws.kraken.com/v2', request:{method:'subscribe',params:{channel:'ohlc',symbol:[pair],interval:minutes[interval],snapshot:false}}};
-    case 'bybit': return {url:'wss://stream.bybit.com/v5/public/spot', request:{op:'subscribe',args:['kline.'+bybitPeriods[interval]+'.'+pair]}, ping:'{"op":"ping"}'};
+    case 'bybit': return {url:'wss://stream.bybit.com/v5/public/'+(product==='linear-perpetual'?'linear':'spot'), request:{op:'subscribe',args:['kline.'+bybitIntervals[interval]+'.'+pair]}, ping:'{"op":"ping"}'};
   }
 }
 
@@ -105,10 +112,10 @@ export function decodeLiveCandles(target: LiveTarget, message: unknown, received
     if (msg.e === 'kline' && msg.s === pair && k.s === pair && k.i === interval && typeof msg.E === 'number')
       accept(numeric(k.t), [k.o,k.h,k.l,k.c,k.v], k.x, msg.E);
   } else if (provider === 'bybit') {
-    if (msg.type === 'snapshot' && msg.topic === 'kline.'+bybitPeriods[interval]+'.'+pair) {
+    if (msg.type === 'snapshot' && msg.topic === 'kline.'+bybitIntervals[interval]+'.'+pair) {
       for (const raw of data) {
         const k = record(raw);
-        if (k.interval === bybitPeriods[interval]) accept(numeric(k.start), [k.open,k.high,k.low,k.close,k.volume], k.confirm, msg.ts);
+        if (k.interval === bybitIntervals[interval]) accept(numeric(k.start), [k.open,k.high,k.low,k.close,k.volume], k.confirm, msg.ts);
       }
     }
   } else if (provider === 'kraken') {

@@ -1,3 +1,4 @@
+import {isHistoryTime} from './history-window.ts';
 import type {Candle, Interval, MarketData} from './market-types';
 import {candleAvailableAt} from './timeframe-context.ts';
 import {readMarketResponse} from './market-response.ts';
@@ -10,7 +11,7 @@ export type TimedBar = {bar: Candle; available: number};
 // Align neighbouring replay positions to one page so stepping through bars
 // doesn't refetch the same history. Pages never overlap the current feed.
 export function linkedHistoryCursor(period:Interval, first:number, cutoff:number) {
-  if (!Number.isFinite(cutoff) || cutoff<=0 || first<=0) return 0;
+  if (!isHistoryTime(first) || !isHistoryTime(Math.floor(cutoff))) return NaN;
   const bucket=({ '1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800,'1M':2678400 }[period])*24;
   return Math.min(first,(Math.floor(cutoff/bucket)+1)*bucket);
 }

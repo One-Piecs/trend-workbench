@@ -1,3 +1,6 @@
+import {isMarket,isAsiaFuture,isChicagoFuture,tradesContinuously} from './market-kinds.ts';
+import {asianFutureBarStart} from './asian-futures-time.ts';
+import {breakoutBarContinuity} from './breakout-vwap.ts';
 import {consecutiveCommodityBars} from './commodity-session.ts';
 import type { Candle, MarketData } from './market-types.ts';
 import type { MarketForecast, ReadyForecastSide } from './forecast-types.ts';
@@ -5,7 +8,14 @@ import { candleAvailableAt, exchangeClock } from './timeframe-context.ts';
 import { captureForecastAudit, forecastVersionKey, validForecastAudit, type ForecastAudit } from './forecast-audit.ts';
 
 export type JournalEventType='condition-met'|'target1'|'target2'|'invalidated'|'expired'|'missed'|'ambiguous'|'data-gap';
+export interface EntryEvidence {
+  side: ReadyForecastSide['side'];
+  closePrice: number; highPrice: number; lowPrice: number;
+  zoneLow: number; zoneHigh: number; triggerPrice: number; stopPrice: number; targetPrice: number;
+  hitStop: boolean; hitTarget: boolean;
+}
 export interface ForecastEvent {id:string;type:JournalEventType;at:number;barTime:number;price:number;
+  entryEvidence?:EntryEvidence;
   /** Kept at observation time for a later, read-only minute review. */
   observedParent?:{candle:Candle;instrument:MarketData['instrument']}}
 export interface ForecastRecord {
@@ -25,7 +35,7 @@ export function forecastIdentity(data:Pick<MarketData,'instrument'|'interval'|'s
   return [data.instrument.market,data.instrument.symbol,data.interval,data.source,data.adjustment].join('|');
 }
 const validBar=(b:Candle,allowSigned=false)=>[b.time,b.open,b.high,b.low,b.close].every(Number.isFinite)&&b.time>0&&(b.low>0||allowSigned)&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close);
-function localStart(date:string,market:'cn'|'hk'|'us'):number {
+function localStart(date:string,market:'cn'|'us'|'hk'):number {
   const wall=Date.parse(`${date}T00:00:00Z`)/1000+570*60;
   let guess=wall;
   for(let i=0;i<3;i++){const c=exchangeClock(guess,market);guess+=wall-(Date.parse(`${c.date}T00:00:00Z`)/1000+c.minute*60);}
@@ -33,7 +43,8 @@ function localStart(date:string,market:'cn'|'hk'|'us'):number {
 }
 export function forecastBarStart(b:Candle,data:Pick<MarketData,'instrument'|'interval'|'source'>):number {
   const market=data.instrument.market,period=data.interval;
-  if(market==='crypto'||market==='commodity'||period==='4h')return b.time;
+  if(isAsiaFuture(market))return asianFutureBarStart(market,data.instrument.symbol,b.time,period);
+  if(tradesContinuously(market)||isChicagoFuture(market)||period==='4h')return b.time;
   const clock=exchangeClock(b.time,market);
   if(['1d','1w','1M'].includes(period)) {
     const date=new Date(`${clock.date}T00:00:00Z`);
@@ -41,7 +52,7 @@ export function forecastBarStart(b:Candle,data:Pick<MarketData,'instrument'|'int
     if(period==='1w')date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
     return localStart(date.toISOString().slice(0,10),market);
   }
-  if((market==='cn'&&!/Longbridge/i.test(data.source))||/东方财富|Eastmoney|周期结束/i.test(data.source)) {
+  if((market==='cn'&&!/Longbridge/i.test(data.source))||market!=='hk'&&/东方财富|Eastmoney|周期结束/i.test(data.source)) {
     const span=({'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600} as const)[period as '1m'|'5m'|'15m'|'30m'|'1h'];
     return b.time-span;
   }
@@ -50,8 +61,9 @@ export function forecastBarStart(b:Candle,data:Pick<MarketData,'instrument'|'int
 function missingBars(previous:number,next:number,data:MarketData):boolean {
   const period=data.interval,market=data.instrument.market;
   const spans={'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800};
-  if(market==='commodity')return !consecutiveCommodityBars(previous,next,period);
-  if(market==='crypto') {
+  if(isChicagoFuture(market))return !consecutiveCommodityBars(previous,next,period);
+  if(market==='hk'||isAsiaFuture(market))return !breakoutBarContinuity(market,period,data.source,data.instrument.symbol)({time:previous},{time:next});
+  if(tradesContinuously(market)) {
     if(period==='1M'){const d=new Date(previous*1000);return next>Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000+1;}
     return next-previous>spans[period]+1;
   }
@@ -60,13 +72,33 @@ function missingBars(previous:number,next:number,data:MarketData):boolean {
   if(a.date!==b.date)return false;
   let elapsed=next-previous;
   if(market==='cn'&&a.minute<=690&&b.minute>=780)elapsed-=90*60;
-  if(market==='hk'&&a.minute<=720&&b.minute>=780)elapsed-=60*60;
   return elapsed>spans[period as keyof typeof spans]+1;
 }
-function append(record:ForecastRecord,type:JournalEventType,b:Candle,at:number,price:number,observedParent?:ForecastEvent['observedParent']) {
-  const event:ForecastEvent={id:`${record.id}:${type}:${b.time}`,type,at,barTime:b.time,price,...(observedParent?{observedParent}:{})};
+function append(record:ForecastRecord,type:JournalEventType,b:Candle,at:number,price:number,details?:Pick<ForecastEvent,'entryEvidence'|'observedParent'>) {
+  const event:ForecastEvent={id:`${record.id}:${type}:${b.time}`,type,at,barTime:b.time,price,...details};
   if(!record.events.some(e=>e.id===event.id))record.events.push(event);
   if(type!=='target1')record.status=type;
+}
+/** Evaluate a completed confirmation candle against an already published plan. */
+export function evaluateEntryBar(p:ReadyForecastSide,previousClose:number,b:Candle):
+  {type:'ambiguous'|'missed'|'invalidated'|'condition-met'; price:number; entryEvidence?:EntryEvidence}|null {
+  const buy=p.side==='long';
+  const stop=buy?b.low<=p.invalidationPrice:b.high>=p.invalidationPrice;
+  const target=buy?b.high>=p.targets[0].price:b.low<=p.targets[0].price;
+  const crossed=buy?previousClose<p.triggerPrice&&b.close>=p.triggerPrice:previousClose>p.triggerPrice&&b.close<=p.triggerPrice;
+  const touched=buy?b.low<=p.zoneHigh:b.high>=p.zoneLow;
+  const condition=p.triggerRule.startsWith('touch-then')?touched&&(buy?b.close>=p.triggerPrice:b.close<=p.triggerPrice):crossed;
+  const inside=b.close>=p.zoneLow&&b.close<=p.zoneHigh;
+  let type:'ambiguous'|'missed';
+  if(condition&&(stop||target))type='ambiguous';
+  else if(stop)return {type:'invalidated',price:p.invalidationPrice};
+  else if((condition&&!inside)||target)type='missed';
+  else return condition&&inside?{type:'condition-met',price:b.close}:null;
+  return {type,price:b.close,entryEvidence:{
+    side:p.side,closePrice:b.close,highPrice:b.high,lowPrice:b.low,
+    zoneLow:p.zoneLow,zoneHigh:p.zoneHigh,triggerPrice:p.triggerPrice,
+    stopPrice:p.invalidationPrice,targetPrice:p.targets[0].price,hitStop:stop,hitTarget:target,
+  }};
 }
 /** These are immutable forecast observations, never fills, positions or orders.
  * Only bars that began after publication can confirm a new condition. This
@@ -96,26 +128,20 @@ export function advanceForecastJournal(journal:ForecastJournal,data:MarketData,n
       // progress at publication. Its earlier extremes are not future evidence.
       if(forecastBarStart(b,data)<r.createdAt){r.lastBarTime=b.time;r.lastClose=b.close;continue;}
       const countBefore=r.events.length,at=candleAvailableAt(b,data.instrument.market,data.interval,data.source);
-      const p=r.outlook,buy=p.side==='long';
-      const stop=buy?b.low<=p.invalidationPrice:b.high>=p.invalidationPrice;
-      const t1=buy?b.high>=p.targets[0].price:b.low<=p.targets[0].price;
-      const t2=buy?b.high>=p.targets[1].price:b.low<=p.targets[1].price;
+      const p=r.outlook;
       r.barsObserved++;
       if(r.status==='condition-met') {
-        if(stop&&(t1||t2))append(r,'ambiguous',b,at,p.invalidationPrice,{candle:{...b,closed:true},instrument:{...data.instrument}});
+        const buy=p.side==='long';
+        const stop=buy?b.low<=p.invalidationPrice:b.high>=p.invalidationPrice;
+        const t1=buy?b.high>=p.targets[0].price:b.low<=p.targets[0].price;
+        const t2=buy?b.high>=p.targets[1].price:b.low<=p.targets[1].price;
+        if(stop&&(t1||t2))append(r,'ambiguous',b,at,p.invalidationPrice,{observedParent:{candle:{...b,closed:true},instrument:{...data.instrument}}});
         else if(stop)append(r,'invalidated',b,at,p.invalidationPrice);
         else if(t2)append(r,'target2',b,at,p.targets[1].price);
         else if(t1&&!r.events.some(e=>e.type==='target1'))append(r,'target1',b,at,p.targets[0].price);
       } else {
-        const crossed=buy?r.lastClose<p.triggerPrice&&b.close>=p.triggerPrice:r.lastClose>p.triggerPrice&&b.close<=p.triggerPrice;
-        const touched=buy?b.low<=p.zoneHigh:b.high>=p.zoneLow;
-        const condition=p.triggerRule.startsWith('touch-then')?touched&&(buy?b.close>=p.triggerPrice:b.close<=p.triggerPrice):crossed;
-        const inside=b.close>=p.zoneLow&&b.close<=p.zoneHigh;
-        if(condition&&(stop||t1))append(r,'ambiguous',b,at,b.close);
-        else if(stop)append(r,'invalidated',b,at,p.invalidationPrice);
-        else if(condition&&!inside)append(r,'missed',b,at,b.close);
-        else if(t1)append(r,'missed',b,at,b.close);
-        else if(condition&&inside)append(r,'condition-met',b,at,b.close);
+        const result=evaluateEntryBar(p,r.lastClose,b);
+        if(result)append(r,result.type,b,at,result.price,result.entryEvidence?{entryEvidence:result.entryEvidence}:undefined);
         else if(r.barsObserved>=12)append(r,'expired',b,at,b.close);
       }
       r.lastBarTime=b.time;r.lastClose=b.close;
@@ -178,10 +204,17 @@ export function forecastStats(records:ForecastRecord[],feeBps=5,slippageBps=3):J
 type StorageLike=Pick<Storage,'getItem'|'setItem'>;
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const number=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+function validEntryEvidence(value:unknown,plan:ReadyForecastSide,close: number){
+  return object(value)&&value.side===plan.side&&value.closePrice===close&&number(value.highPrice)&&number(value.lowPrice)
+    &&value.lowPrice>0&&value.lowPrice<=close&&close<=value.highPrice
+    &&value.zoneLow===plan.zoneLow&&value.zoneHigh===plan.zoneHigh&&value.triggerPrice===plan.triggerPrice
+    &&value.stopPrice===plan.invalidationPrice&&value.targetPrice===plan.targets[0].price
+    &&typeof value.hitStop==='boolean'&&typeof value.hitTarget==='boolean';
+}
 function validRecord(v:unknown):v is ForecastRecord {
   if(!object(v)||!object(v.outlook)||!Array.isArray(v.outlook.targets)||v.outlook.targets.length!==2||!Array.isArray(v.events))return false;
   if(v.audit!==undefined&&!validForecastAudit(v.audit))return false;
-  if(!['id','key','symbol','source','adjustment'].every(k=>typeof v[k]==='string')||!['crypto','cn','hk','us','commodity'].includes(String(v.market))||!['1m','5m','15m','30m','1h','4h','1d','1w','1M'].includes(String(v.interval)))return false;
+  if(!['id','key','symbol','source','adjustment'].every(k=>typeof v[k]==='string')||!isMarket(v.market)||!['1m','5m','15m','30m','1h','4h','1d','1w','1M'].includes(String(v.interval)))return false;
   if(v.key!==[v.market,v.symbol,v.interval,v.source,v.adjustment].join('|'))return false;
   if(!['watching','condition-met','target2','invalidated','expired','missed','ambiguous','data-gap'].includes(String(v.status))||!['createdAt','referencePrice','referenceTime','lastBarTime','lastClose','barsObserved'].every(k=>number(v[k])&&(v[k] as number)>=0))return false;
   const p=v.outlook;if(!Array.isArray(p.targets)||p.status!=='ready'||!['long','short'].includes(String(p.side))||!['zoneLow','zoneHigh','triggerPrice','invalidationPrice'].every(k=>number(p[k])&&(p[k] as number)>0)||!p.targets.every(t=>object(t)&&number(t.price)&&t.price>0))return false;
@@ -189,7 +222,8 @@ function validRecord(v:unknown):v is ForecastRecord {
   const plan=p as unknown as ReadyForecastSide;
   if(!(plan.zoneLow<=plan.triggerPrice&&plan.triggerPrice<=plan.zoneHigh))return false;
   if(!(plan.side==='long'?plan.invalidationPrice<plan.zoneLow&&plan.zoneHigh<plan.targets[0].price&&plan.targets[0].price<plan.targets[1].price:plan.invalidationPrice>plan.zoneHigh&&plan.zoneLow>plan.targets[0].price&&plan.targets[0].price>plan.targets[1].price))return false;
-  return v.events.every(e=>object(e)&&typeof e.id==='string'&&['condition-met','target1','target2','invalidated','expired','missed','ambiguous','data-gap'].includes(String(e.type))&&number(e.at)&&number(e.barTime)&&number(e.price)&&(e.price>0||v.market==='commodity'&&e.type==='data-gap'));
+  return v.events.every(e=>object(e)&&typeof e.id==='string'&&['condition-met','target1','target2','invalidated','expired','missed','ambiguous','data-gap'].includes(String(e.type))&&number(e.at)&&number(e.barTime)&&number(e.price)&&(e.price>0||v.market==='commodity'&&e.type==='data-gap')
+    &&(e.entryEvidence===undefined||(e.type==='missed'||e.type==='ambiguous')&&validEntryEvidence(e.entryEvidence,plan,e.price)));
 }
 export function readForecastJournal(storage?:StorageLike):ForecastJournal {
   try {const s=storage??(typeof window!=='undefined'?window.localStorage:undefined),value:unknown=JSON.parse(s?.getItem(JOURNAL_KEY)||'null');

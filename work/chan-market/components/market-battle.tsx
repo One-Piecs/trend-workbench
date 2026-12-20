@@ -12,6 +12,7 @@ import type {MarketForecast} from '@/lib/forecast-types';
 import type {QuoteSession} from '@/lib/quote-overlay';
 import BattleScenarios,{type BattleMode} from './battle-scenarios';
 import {priceText} from './terminal-chart';
+import {DuelFrame} from './aurora-instruments';
 
 interface Props {
   market:Market; symbol:string; interval:Interval; mode:BattleMode;
@@ -23,7 +24,7 @@ function share(buy:number,sell:number) {
   return buy+sell>0?Math.round(1000*buy/(buy+sell))/10:null;
 }
 
-export default function MarketBattle(props:Props) {
+export default function MarketBattle(props:Props & {aurora?:boolean}) {
   const {t}=useLanguage();
   const [open,setOpen]=useState(false);
   const [audio]=useState(()=>new BattleAudio());
@@ -84,6 +85,7 @@ export default function MarketBattle(props:Props) {
         // Opening during cold start is also the gesture that unlocks sound when the first trades arrive.
         if(!muted&&props.market==='crypto'&&['live','unavailable','cached'].includes(props.mode)&&props.symbol.endsWith('USDT'))arm();
       }}>
+      {props.aurora&&<DuelFrame/>}
       <Swords size={17} aria-hidden="true"/><span>{t('多空之战','Bull vs bear')}</span>
     </button>
     <dialog ref={dialog} id={id} className="market-battle" aria-labelledby={titleId}

@@ -29,7 +29,7 @@ test('global search finds an unpreset A-share by Chinese name, pinyin and qualif
     if (url.hostname==='smartbox.gtimg.cn') {
       if (url.searchParams.get('t')==='us') return hints([]);
       const q=url.searchParams.get('q')!;queries.push(q);
-      return hints(['hk~03993~洛阳钼业~lymy~GP-HK', 'sh~600000~洛阳钼业相关名称~test~GP-A',luoyang,luoyang]);
+      return hints(['hk~03993~洛阳钼业~lymy~GP', 'sh~600000~洛阳钼业相关名称~test~GP-A',luoyang,luoyang]);
     }
     return new Response('offline',{status:503});
   };
@@ -98,4 +98,15 @@ test('an explicit market filter does not silently cross markets',async()=>{
     const result=await searchInstruments('crypto','洛阳钼业');
     assert.equal(result.results.length,0);
   } finally {globalThis.fetch=original;}
+});
+
+test('stock-product search separates tokenized spot, Korean equity futures and US ADR futures',async()=>{
+  assert.equal(parseSearchMarket('stock-products'),'stock-products');
+  assert.throws(()=>parseMarket('stock-products'));
+  const korean=await searchInstruments('stock-products','SKHYNIXUSDT');
+  assert.deepEqual(korean.results.map(i=>i.id),['perp:SKHYNIXUSDT-PERP']);
+  const adr=await searchInstruments('stock-products','SKHYUSDT');
+  assert.deepEqual(adr.results.map(i=>i.id),['perp:SKHYUSDT-PERP']);
+  const stock=await searchInstruments('stock-products','英伟达');
+  assert.deepEqual(new Set(stock.results.map(i=>i.id)),new Set(['crypto:NVDAXUSDT','perp:NVDAUSDT-PERP']));
 });

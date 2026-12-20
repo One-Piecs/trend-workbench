@@ -3,7 +3,6 @@ import test from 'node:test';
 import { createChartFeedController } from '../lib/market-context-loader.ts';
 import { readMarketResponse } from '../lib/market-response.ts';
 import type { MarketData } from '../lib/market-types';
-import { createWatchMonitor, type WatchRow } from '../lib/watch-monitor.ts';
 
 const context = { market: 'crypto', symbol: 'BTCUSDT', interval: '1M' } as const;
 const bar = { time: 1767225600, open: 5, high: 7, low: 3, close: 6, volume: 0 };
@@ -22,6 +21,12 @@ test('the feed contract accepts optional close flags and historical coverage', a
   assert.deepEqual(await read(partial), partial);
 });
 
+test('an equity history can pass through the Unix epoch in chronological order',async()=>{
+  const instrument={...feed.instrument,id:'us:IBM',market:'us' as const,symbol:'IBM'};
+  const candles=[-1,0,1].map(time=>({...bar,time}));
+  const response=await readMarketResponse(Response.json({...feed,instrument,candles}),{market:'us',symbol:'IBM',interval:'1M'});
+  assert.deepEqual(response.candles,candles);
+});
 test('invalid JSON and unsuccessful HTTP responses use readable errors', async () => {
   await assert.rejects(readMarketResponse(new Response('<html>'), context), /行情源返回格式异常/);
   await assert.rejects(read(null), /行情源返回格式异常/);
@@ -65,20 +70,4 @@ test('chart refresh rejects corrupt candles, retains the last good snapshot and 
   assert.deepEqual(closes, [6, 7]);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /缺少完整K线/);
-});
-
-test('malformed watch responses produce an error row and never emit a forecast', async () => {
-  let snapshots = 0;
-  const states: WatchRow[] = [];
-  const monitor = createWatchMonitor({ watchlist: [feed.instrument], interval: '1M',
-    fetcher: async () => Response.json({ ...feed, candles: [null] }),
-    onSnapshot: () => { snapshots++; }, onStatus: row => states.push(row),
-  });
-  monitor.start();
-  try {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(snapshots, 0);
-    assert.equal(states.at(-1)?.state, 'error');
-    assert.match(states.at(-1)?.error ?? '', /缺少完整K线/);
-  } finally { monitor.stop(); }
 });

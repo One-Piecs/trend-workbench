@@ -8,7 +8,7 @@ export class CryptoDataError extends Error {
 }
 export type CryptoProvider = 'binance' | 'okx' | 'bitget' | 'bybit' | 'kraken';
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
-type Pair = { symbol: string; base: string; quote: string; providerId: string; responseId?: string };
+type Pair = { symbol: string; base: string; quote: string; providerId: string; responseId?: string; xStock?: boolean };
 const intervals: Interval[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
 const labels: Record<CryptoProvider, string> = {binance: 'Binance', okx: 'OKX', bitget: 'Bitget', bybit: 'Bybit', kraken: 'Kraken'};
 const minutes: Record<Interval, number> = {'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240,'1d':1440,'1w':10080,'1M':0};
@@ -172,7 +172,7 @@ export function createCryptoClient(fetcher: Fetcher = (url,init)=>fetch(url,init
         const data=record(payload.result);
         if(payload.retCode!==0||data.category!=='spot'||!Array.isArray(data.list))throw new CryptoDataError('Bybit 现货目录暂不可用。');
         result=(Array.isArray(data.list)?data.list:[]).flatMap(item=>{
-          const r=record(item);return r.status==='Trading'&&typeof r.symbol==='string'&&typeof r.baseCoin==='string'&&typeof r.quoteCoin==='string'&&r.symbol===r.baseCoin+r.quoteCoin?[{symbol:r.symbol,base:r.baseCoin,quote:r.quoteCoin,providerId:r.symbol}]:[];
+          const r=record(item);return r.status==='Trading'&&typeof r.symbol==='string'&&typeof r.baseCoin==='string'&&typeof r.quoteCoin==='string'&&r.symbol===r.baseCoin+r.quoteCoin?[{symbol:r.symbol,base:r.baseCoin,quote:r.quoteCoin,providerId:r.symbol,xStock:r.symbolType==='xstocks'}]:[];
         });
       } else {
         const payload=record(await get(provider,'https://api.kraken.com/0/public/AssetPairs'+(parameter?'?pair='+parameter:'')));
@@ -298,11 +298,11 @@ export function createCryptoClient(fetcher: Fetcher = (url,init)=>fetch(url,init
     const parsed=observed(raw.map(r=>({time:Number(r[0]),open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4]),volume:Number(r[6]),closed:Number(r[0])<lastTime&&Number(r[0])+providerInterval*60<now()/1000-2})));
     return (interval==='1M'?aggregateCryptoMonths(parsed,now()):parsed).slice(-limit);
   }
-  async function getCryptoCandles(rawSymbol:string,interval:Interval,requestedLimit=800,signal?:AbortSignal):Promise<MarketData> {
+  async function getCryptoCandles(rawSymbol:string,interval:Interval,requestedLimit=800,signal?:AbortSignal,product?:'bybit-xstock'):Promise<MarketData> {
     const symbol=canonical(rawSymbol);
     if(!intervals.includes(interval))throw new CryptoDataError('不支持该加密货币周期。',400);
     const limit=Math.max(35,Math.min(1000,Math.floor(requestedLimit)||800)),failures:string[]=[];let missing=0;
-    const providers=order(interval);
+    const providers:CryptoProvider[]=product==='bybit-xstock'?['bybit']:order(interval);
     let identity:Pair|undefined,best:HistoryCandidate|undefined;
     type Outcome={candidate?:HistoryCandidate;failure?:string;missing?:boolean};
     async function attempt(provider:CryptoProvider,establishIdentity:boolean):Promise<Outcome> {
@@ -312,7 +312,7 @@ export function createCryptoClient(fetcher: Fetcher = (url,init)=>fetch(url,init
       const providerSignal=signal?AbortSignal.any([signal,deadline]):deadline;
       try {
         const pair=(await directory(provider,providerSignal,symbol,identity)).find(r=>r.symbol===symbol);
-        if(!pair)return {missing:true,failure:`${labels[provider]} 未收录该交易对`};
+        if(!pair || (product==='bybit-xstock' && (!pair.xStock || pair.quote!=='USDT')))return {missing:true,failure:`${labels[provider]} 未收录该交易对`};
         // Concatenated symbols alone are not an identity: AB/CD and A/BCD
         // must not become interchangeable just because both spell ABCD.
         if(identity&&(pair.base!==identity.base||pair.quote!==identity.quote))throw new CryptoDataError(`${labels[provider]} 现货交易对的基础币或报价币不匹配。`);
@@ -366,7 +366,7 @@ export function createCryptoClient(fetcher: Fetcher = (url,init)=>fetch(url,init
     if(!best)throw new CryptoDataError(`现货行情暂不可用：${failures.join('；')}。请稍后重试。`,missing===providers.length?404:502);
     if(signal?.aborted)throw new DOMException('请求已取消','AbortError');
     const {provider,pair,candles}=best;
-    if(interval==='1M')lastGoodMonthly=provider;else lastGood=provider;
+    if(!product){if(interval==='1M')lastGoodMonthly=provider;else lastGood=provider;}
     const warnings=['现货数据来自页面标明的交易所；不同交易所价格、成交量和结构可能不同。'];
     if(provider!=='binance')warnings.push(`当前使用 ${labels[provider]} 的 ${pair.base}/${pair.quote} 现货；保留相同报价币，没有使用USD替代USDT。`);
     if(provider!==providers[0]&&failures.length)warnings.push(`已自动切换行情源：${failures.join('；')}。`);
@@ -391,12 +391,12 @@ export function createCryptoClient(fetcher: Fetcher = (url,init)=>fetch(url,init
     if(!succeeded)throw new CryptoDataError('当前无法连接现货目录，请稍后重试。');
     return [];
   }
-  async function getCryptoHistory(symbol:string,interval:Interval,limit:number,before:number,source:string,adjustment:string):Promise<Candle[]|null>{
+  async function getCryptoHistory(symbol:string,interval:Interval,limit:number,before:number,source:string,adjustment:string,product?:'bybit-xstock'):Promise<Candle[]|null>{
     const provider=(Object.keys(labels) as CryptoProvider[]).find(key=>source.startsWith(labels[key]+' 公共现货行情 · '));
-    if(!provider||adjustment!=='原始成交价格，不复权')return null;
+    if(!provider||adjustment!=='原始成交价格，不复权'||(product==='bybit-xstock'&&provider!=='bybit'))return null;
     const signal=AbortSignal.timeout(12000);
     const pair=(await directory(provider,signal,symbol)).find(p=>p.symbol===symbol&&source===labels[provider]+' 公共现货行情 · '+p.providerId);
-    if(!pair)throw new CryptoDataError('历史行情交易对与当前图表不一致。');
+    if(!pair || (product==='bybit-xstock' && (!pair.xStock || pair.quote!=='USDT')))throw new CryptoDataError('历史行情交易对与当前图表不一致。');
     if(provider==='kraken'){
       // No backwards cursor. A small initial snapshot can still use the
       // remainder of the same feed's recent 720-bar window.

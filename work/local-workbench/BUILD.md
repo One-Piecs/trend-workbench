@@ -9,7 +9,10 @@ npm ci --prefix work/chan-market
 npm test --prefix work/chan-market
 npm run typecheck --prefix work/chan-market
 node --test work/local-workbench/network-bootstrap.test.mjs work/local-workbench/history-cache.test.mjs work/local-workbench/watchlist-sync.test.mjs work/local-workbench/longbridge-hub-stream.test.mjs work/local-workbench/server.test.mjs work/local-workbench/windows/launcher.test.mjs
+node --test work/local-workbench/meme-radar/tests/public-radar.test.mjs
 ```
+
+运行 `npm run build --prefix work/chan-market` 和 `node outputs/shared/server.mjs` 后，在浏览器访问 `http://127.0.0.1:43137/`。首次打开 Meme 雷达时，工作台启动独立进程，雷达通过本机临时端口提供页面。构建脚本按清单复制雷达源码和许可，不读取用户数据目录。打包验收会在临时用户目录中检查雷达未配置密钥、界面可访问和关窗退出。
 
 ## Windows x64
 

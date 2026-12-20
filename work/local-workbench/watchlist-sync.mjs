@@ -15,8 +15,8 @@ function clockInZone(nowMs,timeZone){
 }
 
 export function isMarketActiveForSync(market,interval,nowMs,{longbridgeEnabled=false}={}){
-  if(market==='crypto')return true;
-  if(market==='commodity'){
+  if(market==='crypto'||market==='perp')return true;
+  if(market==='commodity'||market==='usf'){
     const d=new Date(nowMs),day=d.getUTCDay(),minute=d.getUTCHours()*60+d.getUTCMinutes();
     if(day===6)return false;
     if(day===5&&minute>=22*60)return false;

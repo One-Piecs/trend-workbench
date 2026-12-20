@@ -69,8 +69,32 @@
 .trading-workspace .watch-row b { font-size: 14px; letter-spacing: 0; color: var(--foreground); }
 .trading-workspace .watch-row small { color: var(--muted-foreground); font-size: 12px; }
 .trading-workspace .watch-star { right: 5px; }
+.trading-workspace :is(.asset-symbol,.asset-big).hk { background: var(--selected); border-color: var(--green-edge); color: var(--primary); }
 .trading-workspace .asset-symbol { width: 24px; height: 24px; }
 .trading-workspace .add-symbol { margin: 12px 1px 0; padding: 7px; color: var(--secondary); }
+.trading-workspace .sidebar-meme-radar {
+  margin-top: auto;
+  padding-top: 12px;
+  padding-inline-start: 8px;
+  flex-shrink: 0;
+}
+.trading-workspace .sidebar-meme-radar .meme-radar-button { width: auto; }
+.trading-workspace .compact-meme-radar { display: none; max-width: 100%; }
+.trading-workspace .meme-radar-button {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--green-edge);
+  border-radius: 5px;
+  background: var(--selected);
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.trading-workspace .meme-radar-button:hover:enabled { border-color: var(--primary); }
 
 .trading-workspace .workspace {
   margin: var(--header-height) 0 0 var(--sidebar-width);
@@ -236,6 +260,8 @@
 }
 @media (max-width: 880px) {
   .trading-workspace { --sidebar-width: 0px; }
+  .trading-workspace .compact-meme-radar { display: block; }
+  .trading-workspace .compact-meme-radar .meme-radar-button { min-height: 30px; width: auto; padding: 4px 7px; gap: 5px; font-size: 13px; }
   .trading-workspace .workspace { padding: 6px 5px 12px; }
 }
 @media (max-width: 700px) {
@@ -267,10 +293,10 @@
   .trading-workspace .feed-status.compact { padding: 4px 10px; }
   .trading-workspace .topbar .brand b { font-size: 17px; }
 }
-.trading-workspace .commodity-data-notes {
+.trading-workspace .market-data-notes {
   padding: 6px 14px;
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.trading-workspace .commodity-data-notes summary { cursor: pointer; }
-.trading-workspace .commodity-data-notes p { margin: 5px 0; }
+.trading-workspace .market-data-notes summary { cursor: pointer; }
+.trading-workspace .market-data-notes p { margin: 5px 0; }

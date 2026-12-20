@@ -1,3 +1,6 @@
+import {FORECAST_VALIDATION_VERSION,VALIDATION_EXIT_MODEL} from './forecast-validation.ts';
+import {isMarket} from './market-kinds.ts';
+import {chanRuleVersion} from './chan.ts';
 import {FORECAST_MODEL_VERSION,FORECAST_PARAMETER_VERSION} from './forecast.ts';
 import type {Interval,Market} from './market-types';
 
@@ -27,18 +30,20 @@ function comparison(value:unknown):value is ValidationComparison {
   return value.completed===0?value.meanNetR===null:typeof value.meanNetR==='number'&&Number.isFinite(value.meanNetR);
 }
 function row(value:unknown):value is ValidationReportRow {
-  return object(value)&&typeof value.name==='string'&&value.name.length>0&&value.name.length<=160
-    &&['crypto','us','hk','cn','commodity'].includes(String(value.market))&&['1m','5m','15m','30m','1h','4h','1d','1w','1M'].includes(String(value.interval))
+  return object(value)&&value.validationVersion===FORECAST_VALIDATION_VERSION&&value.exitModel===VALIDATION_EXIT_MODEL&&typeof value.name==='string'&&value.name.length>0&&value.name.length<=160
+    &&isMarket(value.market)&&['1m','5m','15m','30m','1h','4h','1d','1w','1M'].includes(String(value.interval))
     &&count(value.closedBars)&&count(value.folds)&&comparison(value.baseline)&&comparison(value.shadow)
     &&(value.modelVersions===undefined||versionMatches(value.modelVersions,FORECAST_MODEL_VERSION))
     &&(value.parameterVersions===undefined||versionMatches(value.parameterVersions,FORECAST_PARAMETER_VERSION));
 }
 /** Never mix old models or malformed summary rows into this model's report. */
 export function parseForecastValidationReport(raw:unknown):ValidationReportResult {
-  if(!object(raw)||typeof raw.generatedAt!=='string'||!Number.isFinite(Date.parse(raw.generatedAt))
+  if(!object(raw)||raw.validationVersion!==FORECAST_VALIDATION_VERSION||raw.exitModel!==VALIDATION_EXIT_MODEL||typeof raw.generatedAt!=='string'||!Number.isFinite(Date.parse(raw.generatedAt))
     ||raw.engineUnchanged!==true||raw.matchesInstalledBuild!==true||!strings(raw.modelVersions)||!strings(raw.parameterVersions)||!strings(raw.analysisVersions)
     ||!versionMatches(raw.modelVersions,FORECAST_MODEL_VERSION)||!versionMatches(raw.parameterVersions,FORECAST_PARAMETER_VERSION)
+    ||!(versionMatches(raw.analysisVersions,chanRuleVersion('new'))||versionMatches(raw.analysisVersions,chanRuleVersion('old')))
     ||!Array.isArray(raw.results)||raw.results.length===0||raw.results.length>64||!raw.results.every(row)
+    ||!raw.results.every(r=>!('analysisVersions' in r)||versionMatches(r.analysisVersions,(raw.analysisVersions as string[])[0]))
     ||new Set(raw.results.map(r=>`${r.market}:${r.interval}:${r.name}`)).size!==raw.results.length)return {status:'unverified'};
   return {status:'ready',summary:{generatedAt:raw.generatedAt,modelVersions:[...raw.modelVersions],parameterVersions:[...raw.parameterVersions],analysisVersions:[...raw.analysisVersions],engineUnchanged:true,matchesInstalledBuild:true,results:raw.results},raw};
 }

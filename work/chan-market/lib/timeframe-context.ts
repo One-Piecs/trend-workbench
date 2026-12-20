@@ -1,16 +1,21 @@
+import {isAsiaFuture,isChicagoFuture,tradesContinuously} from './market-kinds.ts';
+import {ASIAN_FUTURE_DELAY,asianFutureAvailableAt} from './asian-futures-time.ts';
 import type { Candle, Interval, Market, MarketData } from './market-types';
-import {equityExchangeClock,equityFourHourWindows,equitySessionOn,equityWeekLastSession} from './equity-calendar.ts';
+import {equityConfirmationDelay,equityExchangeClock,equityFourHourWindows,equityMonthLastSession,equitySessionOn,equityWeekLastSession,type EquityMarket} from './equity-calendar.ts';
 import {commodityBarEnd,commodityClock,COMMODITY_DELAY_SECONDS} from './commodity-session.ts';
 
 const seconds: Record<Exclude<Interval, '1M'>, number> = {
   '1m':60, '5m':300, '15m':900, '30m':1800, '1h':3600, '4h':14400, '1d':86400, '1w':604800,
 };
-export function exchangeClock(time:number,market:'cn'|'hk'|'us'|'commodity') {
-  return market==='commodity'?commodityClock(time):equityExchangeClock(market,time);
+export function exchangeClock(time:number,market:Exclude<Market,'crypto'>) {
+  if(isChicagoFuture(market))return commodityClock(time);
+  if(market==='perp'){const d=new Date(time*1000);return {date:d.toISOString().slice(0,10),minute:d.getUTCHours()*60+d.getUTCMinutes()};}
+  return equityExchangeClock(market==='cnf'?'cn':market==='hkf'?'hk':market,time);
 }
 /** Exchange-local wall clock to epoch, including New York DST at the target date. */
-function localEpoch(date:string,minute:number,market:'cn'|'hk'|'us'):number {
+function localEpoch(date:string,minute:number,market:EquityMarket):number {
   const wall=Date.parse(`${date}T00:00:00Z`)/1000+minute*60;
+  if(market==='hk')return wall-8*3600;
   let guess=wall;
   for(let i=0;i<3;i++) {
     const c=exchangeClock(guess,market);
@@ -23,6 +28,7 @@ function localEpoch(date:string,minute:number,market:'cn'|'hk'|'us'):number {
 }
 export function higherInterval(market:Market,interval:Interval):Interval|null {
   const next:Record<Interval,Interval|null>={'1m':'5m','5m':'15m','15m':'1h','30m':'4h','1h':'4h','4h':'1d','1d':'1w','1w':'1M','1M':null};
+  if(market==='hkf')return null; // Only the exchange's final daily report is available.
   // A-share 4H is already the entire trading day; never count 4H and 1D as two confirmations.
   if(market==='cn'&&interval==='1h')return '1d';
   if(market==='cn'&&interval==='4h')return '1w';
@@ -30,10 +36,11 @@ export function higherInterval(market:Market,interval:Interval):Interval|null {
 }
 
 export function candleDelaySeconds(market:Market,interval:Interval,source=''):number {
-  if(market==='commodity')return COMMODITY_DELAY_SECONDS;
-  if(market==='crypto'||interval==='1M')return 0;
+  if(isChicagoFuture(market))return COMMODITY_DELAY_SECONDS;
+  if(tradesContinuously(market)||interval==='1M'||market==='hkf')return 0;
+  if(market==='cnf')return ASIAN_FUTURE_DELAY;
   if((market==='us'||market==='hk'||market==='cn')&&/Longbridge/i.test(source))return 0;
-  return market==='cn'?120:900;
+  return equityConfirmationDelay(market);
 }
 
 /** Earliest conservative availability, not a prediction of the next trade time.
@@ -43,52 +50,69 @@ export function candleDelaySeconds(market:Market,interval:Interval,source=''):nu
  */
 export function candleAvailableAt(candle:Pick<Candle,'time'>,market:Market,interval:Interval,source=''):number {
   if(!Number.isFinite(candle.time))return Infinity;
-  const delay=candleDelaySeconds(market,interval,source);
-  if(market==='commodity')return commodityBarEnd(candle.time,interval)+delay;
-  if(market==='crypto') {
+  if(isAsiaFuture(market))return asianFutureAvailableAt(market,candle.time,interval);
+  if(isChicagoFuture(market))return commodityBarEnd(candle.time,interval)+COMMODITY_DELAY_SECONDS;
+  if(tradesContinuously(market)) {
     if(interval!=='1M')return candle.time+seconds[interval];
     const d=new Date(candle.time*1000);
     return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000;
   }
   const c=exchangeClock(candle.time,market);
+  const isLongbridge=/Longbridge/i.test(source);
+  const delay=(endsSession=false)=>isLongbridge?0:equityConfirmationDelay(market,endsSession);
   const day=new Date(`${c.date}T00:00:00Z`);
   if(interval==='1M') {
+    if(market==='hk') {
+      const last=equityMonthLastSession(market,c.date);
+      if(last)return localEpoch(last.date,last.end,market)+delay(true);
+    }
     day.setUTCMonth(day.getUTCMonth()+1,1);
     return localEpoch(day.toISOString().slice(0,10),0,market);
   }
   if(interval==='1w') {
     const last=equityWeekLastSession(market,c.date);
-    if(last)return localEpoch(last.date,last.end,market)+delay;
+    if(last)return localEpoch(last.date,last.end,market)+delay(true);
     day.setUTCDate(day.getUTCDate()+(5-day.getUTCDay()+7)%7);
-    return localEpoch(day.toISOString().slice(0,10),market==='cn'?900:960,market)+delay;
+    return localEpoch(day.toISOString().slice(0,10),market==='cn'?900:960,market)+delay(true);
   }
   const session=equitySessionOn(market,c.date);
   const close=session.segments.at(-1)?.end??(market==='cn'?900:960);
-  if(interval==='1d')return localEpoch(c.date,close,market)+delay;
-  if(interval==='4h') {
-    const fourHourWindow=equityFourHourWindows(market,c.date).find(w=>c.minute>=w.start&&c.minute<w.end);
-    const fourHourClose=fourHourWindow?fourHourWindow.end:market==='us'&&c.minute<810?Math.min(810,close):market==='hk'&&c.minute<870?Math.min(870,close):close;
-    return localEpoch(c.date,fourHourClose,market)+delay;
+  if(interval==='1d'){
+    if(market==='hk'&&session.status==='closed')return Infinity;
+    return localEpoch(c.date,close,market)+delay(true);
   }
-  if((market==='cn'&&!/Longbridge/i.test(source))||/东方财富|Eastmoney|周期结束/i.test(source))return candle.time+delay;
-  // Longbridge minute/hour bars are start-labelled without the public delay.
-  if(/Longbridge/i.test(source)) {
-    let end=candle.time+seconds[interval];
+  if(isLongbridge) {
+    if(interval==='4h') {
+      const fourHourWindow=equityFourHourWindows(market,c.date).find(w=>c.minute>=w.start&&c.minute<w.end);
+      const fourHourClose=fourHourWindow?fourHourWindow.end:market==='us'&&c.minute<810?Math.min(810,close):market==='hk'&&c.minute<870?Math.min(870,close):close;
+      return localEpoch(c.date,fourHourClose,market);
+    }
+    const end=candle.time+seconds[interval];
     if(market==='us') {
+      let clamped=end;
       if(interval==='1h'&&session.segments.length) {
         const open=session.segments[0].start;
-        if(c.minute<open&&c.minute+60>open)end=Math.min(end,localEpoch(c.date,open,market));
-        if(c.minute<close&&c.minute+60>close)end=Math.min(end,localEpoch(c.date,close,market));
+        if(c.minute<open&&c.minute+60>open)clamped=Math.min(clamped,localEpoch(c.date,open,market));
+        if(c.minute<close&&c.minute+60>close)clamped=Math.min(clamped,localEpoch(c.date,close,market));
       }
-      return end+delay;
+      return clamped;
     }
-    if(c.minute>=close)return candle.time+60+delay;
+    if(c.minute>=close)return candle.time+60;
     const segment=session.segments.find(s=>c.minute>=s.start&&c.minute<s.end);
-    const segmentEnd=segment?segment.end:close;
-    return Math.min(end,localEpoch(c.date,segmentEnd,market))+delay;
+    return Math.min(end,localEpoch(c.date,segment?segment.end:close,market));
   }
-  const segment=session.segments.find(s=>c.minute>=s.start&&c.minute<s.end);
-  return Math.min(candle.time+seconds[interval],localEpoch(c.date,segment?segment.end:close,market))+delay;
+  if(market==='hk') {
+    let end:number|undefined;
+    if(interval==='4h')end=equityFourHourWindows(market,c.date).find(w=>w.start===c.minute)?.end;
+    else {
+      const segment=session.segments.find(s=>c.minute>=s.start&&c.minute<s.end);
+      if(segment)end=Math.min(segment.end,c.minute+seconds[interval]/60);
+    }
+    return end===undefined?Infinity:localEpoch(c.date,end,market)+delay(end===close);
+  }
+  if(interval==='4h')return localEpoch(c.date,market==='us'&&c.minute<810?Math.min(810,close):close,market)+delay();
+  if(market==='cn'||/东方财富|Eastmoney|周期结束/i.test(source))return candle.time+delay();
+  return Math.min(candle.time+seconds[interval],localEpoch(c.date,close,market))+delay();
 }
 
 /** Filter by what was available at the lower-timeframe close, never by today's closed flag alone. */

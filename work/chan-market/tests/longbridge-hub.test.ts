@@ -105,7 +105,6 @@ test('HK symbol normalization, ticker mapping, and official HKEX session calenda
   assert.equal(normalizeSymbol('hk', '700'), '00700.HK');
   assert.equal(normalizeSymbol('hk', '0700.hk'), '00700.HK');
   assert.equal(normalizeSymbol('hk', 'HK09988'), '09988.HK');
-  assert.equal(normalizeSymbol('hk', 'HSI'), 'HSI.HK');
 
   assert.equal(toLongbridgeTicker('hk', '00700.HK'), '700.HK');
   assert.equal(toLongbridgeTicker('us', 'BRK-B'), 'BRK.B.US');

@@ -188,7 +188,7 @@ test('disabled or unavailable Longbridge falls back without spawning the CLI', a
   setLongbridgeRunner(async () => { cliCalls++; return '[]'; });
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({
-    chart: { result: [{ meta: { dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'Tesla' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
+    chart: { result: [{ meta: { symbol: 'AAPL', dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'Apple' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
   }));
   try {
     delete process.env.TREND_WORKBENCH_LONGBRIDGE_KLINE;
@@ -209,7 +209,7 @@ test('provider failure enters a cooldown and the feed falls back to regular sour
   globalThis.fetch = async () => {
     if (yahooFails) return new Response('unavailable', { status: 503 });
     return new Response(JSON.stringify({
-      chart: { result: [{ meta: { dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'Tesla' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
+      chart: { result: [{ meta: { symbol: 'MSFT', dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'Microsoft' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
     }));
   };
   try {
@@ -231,7 +231,7 @@ test('unknown symbols stay 404 and never disable other instruments', async () =>
   });
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({
-    chart: { result: [{ meta: { dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'Tesla' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
+    chart: { result: [{ meta: { symbol: 'NVDA', dataGranularity: '60m', exchangeTimezoneName: 'America/New_York', currency: 'USD', shortName: 'NVIDIA' }, timestamp: [Date.parse('2026-11-23T14:30:00Z') / 1000], indicators: { quote: [{ open: [100], high: [102], low: [99], close: [101], volume: [1000] }] } }] },
   }));
   try {
     const result = await withEnv(() => getCandles('us', 'NVDA', '1h', 100));

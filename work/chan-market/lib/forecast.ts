@@ -1,3 +1,6 @@
+import {isHistoryTime} from './history-window.ts';
+import {isAsiaFuture} from './market-kinds.ts';
+import {asianFutureBarStart} from './asian-futures-time.ts';
 import {positiveRunStart} from './commodity-analysis.ts';
 import type { Analysis, Candle, Point, StructureLine } from './market-types';
 import type { ForecastBasisCode, ForecastContext, ForecastDirection, ForecastLevel, ForecastNoticeCode, ForecastReasonCode, ForecastSide, ForecastSource, MarketForecast, ReadyForecastSide, TimeframeAssessment } from './forecast-types';
@@ -6,7 +9,8 @@ import { evaluateMarketRegime } from './market-regime.ts';
 import type { AnalysisInput } from './confluence-types';
 
 export const FORECAST_MODEL_VERSION='forecast-2.1';
-export const FORECAST_PARAMETER_VERSION='chan-atr14-v1';
+export const FORECAST_PARAMETER_VERSION='chan-atr14-history-v2';
+export const FORECAST_BIAS_THRESHOLD=60;
 
 type Bar=Candle&{index:number};
 const positive=(value:number)=>Number.isFinite(value)&&value>0;
@@ -14,7 +18,7 @@ const duration={ '1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d'
 const unique=<T,>(values:T[])=>[...new Set(values)];
 const blankSide=(side:'long'|'short'):ForecastSide=>({side,status:'insufficient',id:null,kind:side==='long'?'breakout':'breakdown',zoneLow:null,zoneHigh:null,triggerPrice:null,invalidationPrice:null,targets:null,anchor:null,basis:[],triggerRule:side==='long'?'close-above':'close-below'});
 
-type FeedClock = Pick<ForecastContext, 'market'|'interval'|'source'>;
+type FeedClock = Pick<ForecastContext, 'market'|'interval'|'source'> & {symbol?:string};
 export function marketSnapshotCutoff(capturedAt:string, nowMs=Date.now()):number {
   const instant=Math.min(Date.parse(capturedAt),nowMs);
   return Number.isFinite(instant) ? instant/1000 : 0;
@@ -25,12 +29,13 @@ function availableAt(bar:Candle,context:FeedClock):number {
   if(bar.closed!==false)return candleAvailableAt(bar,context.market,context.interval,context.source);
   // Provider-labelled minute bars carry an in-progress quote before their end.
   // Aggregated equity 4H bars already carry the session bucket's start time.
+  if(isAsiaFuture(context.market)&&context.symbol)return asianFutureBarStart(context.market,context.symbol,bar.time,context.interval);
   const endLabel=['1m','5m','15m','30m','1h'].includes(context.interval)
     &&((context.market==='cn'&&!/Longbridge/i.test(context.source))||(context.market==='us'||context.market==='hk')&&/东方财富|Eastmoney|周期结束/i.test(context.source));
   return endLabel ? bar.time-duration[context.interval] : bar.time;
 }
 
-/** Use the same observable bars for chart, structure, auxiliary evidence and monitoring. */
+/** Use the same observable bars for chart, structure and auxiliary evidence. */
 export function availableForecastCandles(candles:Candle[],context:FeedClock,asOf:number):Candle[] {
   return Number.isFinite(asOf) ? candles.filter(bar=>availableAt(bar,context)<=asOf) : [];
 }
@@ -41,7 +46,7 @@ function validBars(candles:Candle[],context:ForecastContext) {
   const start=positiveRunStart(candles,context.market,bar=>cutoff===null||availableAt(bar,context)<=cutoff);
   for(let index=start;index<candles.length;index++) {
     const c=candles[index];
-    if(![c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)||!Number.isFinite(new Date(c.time*1000).getTime())||c.time<=0||c.low<=0||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.volume<0||(bars.length&&c.time<=bars[bars.length-1].time)) {notices.push('invalid-candles-excluded');continue;}
+    if(![c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)||!isHistoryTime(c.time)||c.low<=0||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.volume<0||(bars.length&&c.time<=bars[bars.length-1].time)) {notices.push('invalid-candles-excluded');continue;}
     // An end-labelled forming minute bar can legitimately carry a quote before
     // its timestamp. A completed bar must have been available by the cutoff.
     if(cutoff!==null&&availableAt(c,context)>cutoff){notices.push('future-candles-excluded');continue;}
@@ -159,7 +164,7 @@ function assessTimeframes(analysis:Analysis,context:ForecastContext,asOf:number|
   if(!c)return {...base,reason:'higher-unavailable'};
   if(c.asOf!==asOf)return {...base,reason:'snapshot-mismatch'};
   const higher=c.higher;
-  if(higher.status!=='ready'||higher.asOf===null||!Number.isFinite(higher.asOf)||higher.asOf<=0||higher.bars<35)return {...base,reason:'higher-unavailable'};
+  if(higher.status!=='ready'||higher.asOf===null||!isHistoryTime(higher.asOf)||higher.bars<35)return {...base,reason:'higher-unavailable'};
   if(higher.interval!==expected)return {...base,reason:'interval-mismatch'};
   if(higher.asOf>asOf)return {...base,reason:'future-higher'};
   return {...base,status:currentDirection==='neutral'||higher.direction==='neutral'?'mixed':currentDirection===higher.direction?'aligned':'countertrend',higherDirection:higher.direction,higherAsOf:higher.asOf,reason:'ready'};
@@ -167,7 +172,7 @@ function assessTimeframes(analysis:Analysis,context:ForecastContext,asOf:number|
 
 /** Recomputed from the supplied current price and confirmed history only.
  * Deliberately never reads tradePlans, decision, planSession or historical fills. */
-export function buildForecast(candles:Candle[],analysis:Analysis,context:ForecastContext):MarketForecast {
+export function buildForecast(candles:Candle[],analysis:Analysis,context:ForecastContext,biasThreshold:55|60=FORECAST_BIAS_THRESHOLD):MarketForecast {
   const {bars,notices}=validBars(candles,context),reference=bars.at(-1),closed=bars.filter(c=>c.closed!==false),last=closed.at(-1);
   const structureAsOf=last?candleAvailableAt(last,context.market,context.interval,context.source):null;
   const result:MarketForecast={status:'insufficient',mode:'insufficient',context:{...context},referencePrice:reference?.close??null,referenceTime:reference?.time??null,referenceClosed:reference?.closed!==false,lastClosedPrice:last?.close??null,lastClosedTime:last?.time??null,structureAsOf,asOf:Number.isFinite(context.asOf)?context.asOf!:reference?(reference.closed===false?reference.time:structureAsOf??reference.time):0,atr:null,buffer:null,direction:'neutral',reasonCodes:['history-insufficient'],noticeCodes:notices,support:null,resistance:null,long:blankSide('long'),short:blankSide('short')};
@@ -195,8 +200,8 @@ export function buildForecast(candles:Candle[],analysis:Analysis,context:Forecas
   const reasonCodes:ForecastReasonCode[]=[];
   if(result.mode!=='structure')reasonCodes.push('structure-insufficient');
   else if(closed.length<35||!analysisMatches||!validBias)reasonCodes.push('direction-unavailable');
-  else if(analysis.bias.long>=60){direction='long';reasonCodes.push('bias-long');}
-  else if(analysis.bias.short>=60){direction='short';reasonCodes.push('bias-short');}
+  else if(analysis.bias.long>=biasThreshold){direction='long';reasonCodes.push('bias-long');}
+  else if(analysis.bias.short>=biasThreshold){direction='short';reasonCodes.push('bias-short');}
   else reasonCodes.push('balanced');
   result.timeframeAssessment=assessTimeframes(analysis,context,structureAsOf,direction,result.mode==='structure'&&closed.length>=35&&analysisMatches&&validBias);
   const confluence=analysis.confluence;

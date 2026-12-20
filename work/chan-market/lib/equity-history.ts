@@ -1,9 +1,10 @@
 import type { Candle, MarketData } from './market-types';
+import {isHistoryTime} from './history-window.ts';
 import { candleAvailableAt, candleDelaySeconds } from './timeframe-context.ts';
 
 function validCandle(c:Candle):boolean {
   return [c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)
-    &&c.time>0&&Number.isFinite(new Date(c.time*1000).getTime())&&c.low>0&&c.volume>=0
+    &&isHistoryTime(c.time)&&c.low>0&&c.volume>=0
     &&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close);
 }
 /** Compare coverage, not the provider's label timestamp or fetch time. The
@@ -11,6 +12,9 @@ function validCandle(c:Candle):boolean {
  * Its conservative close-confirmation delay is not extra price history. */
 function coveredThrough(data:MarketData):number {
   const last=data.candles.at(-1)!;
+  // Hong Kong adapters use canonical start labels on the same exchange schedule.
+  // Start times therefore order coverage identically across all of their feeds.
+  if(data.instrument.market==='hk')return last.time;
   const available=candleAvailableAt(last,data.instrument.market,data.interval,data.source);
   return available-candleDelaySeconds(data.instrument.market,data.interval,data.source);
 }
@@ -22,7 +26,7 @@ function coveredThrough(data:MarketData):number {
 export function chooseEquityHistory(candidates:MarketData[]):MarketData|undefined {
   const first=candidates[0];
   if(!first)return undefined;
-  if(!['cn','hk','us'].includes(first.instrument.market))throw new Error('Equity history selection requires a stock market.');
+  if(!['cn','us','hk'].includes(first.instrument.market))throw new Error('Equity history selection requires a stock market.');
   const identity=(data:MarketData)=>`${data.instrument.market}:${data.instrument.symbol.toUpperCase()}:${data.interval}`;
   const expected=identity(first);
   for(const candidate of candidates)if(identity(candidate)!==expected)throw new Error('Equity history candidates must share market, symbol and interval.');

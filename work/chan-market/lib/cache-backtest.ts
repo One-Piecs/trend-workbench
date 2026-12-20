@@ -24,7 +24,7 @@ export interface CacheBacktestTradeSummary {
   entryPrice?: number;
   exitAt?: number;
   exitPrice?: number;
-  exitReason?: 'stop' | 'gap-stop' | 'target2';
+  exitReason?: 'stop' | 'gap-stop' | 'target1';
   intrabarResolution?: 'minute';
   netReturnPct?: number;
   netR?: number;
@@ -41,7 +41,7 @@ export interface CacheBacktestSideSummary {
   winRate: number | null;
   longCompleted: number;
   shortCompleted: number;
-  exitReasons: { target2: number; stop: number; gapStop: number };
+  exitReasons: { target1: number; stop: number; gapStop: number };
   outcomesByStatus: Record<string, number>;
   duplicateGeometry: number;
   minuteResolved: number;
@@ -125,11 +125,11 @@ function enrichSideSummary(
 ): CacheBacktestSideSummary {
   const closed = outcomes.filter(o => o.status === 'closed');
   const profitable = closed.filter(o => (o.netR ?? 0) > 0).length;
-  let target2 = 0, stop = 0, gapStop = 0, longCompleted = 0, shortCompleted = 0;
+  let target1 = 0, stop = 0, gapStop = 0, longCompleted = 0, shortCompleted = 0;
   for (const trade of closed) {
     if (trade.side === 'long') longCompleted++;
     else shortCompleted++;
-    if (trade.exitReason === 'target2') target2++;
+    if (trade.exitReason === 'target1') target1++;
     else if (trade.exitReason === 'gap-stop') gapStop++;
     else if (trade.exitReason === 'stop') stop++;
   }
@@ -140,7 +140,7 @@ function enrichSideSummary(
     winRate: closed.length ? profitable / closed.length : null,
     longCompleted,
     shortCompleted,
-    exitReasons: { target2, stop, gapStop },
+    exitReasons: { target1, stop, gapStop },
   };
 }
 

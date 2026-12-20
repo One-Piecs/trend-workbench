@@ -23,7 +23,7 @@
   font: 600 12px/1.2 var(--font-sans,system-ui,sans-serif); }
 .army-readout[data-side="buy"] { color: var(--army-green); background: #102a20f2; border-color: #78c99188; }
 .army-readout[data-side="sell"] { color: var(--army-red); background: #382124f2; border-color: #dc898288; }
-.army-readout span { white-space: nowrap; }
+.army-readout span { min-width: 0; text-align: center; text-wrap: balance; }
 .army-readout strong { color: #f5fafb; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) {
   .army-stage { height: clamp(245px, 60vw, 284px); }

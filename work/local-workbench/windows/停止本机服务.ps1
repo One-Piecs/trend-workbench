@@ -6,7 +6,7 @@ $serverPath = Join-Path $appDirectory 'server.mjs'
 $response = $null
 $reader = $null
 try {
-    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:43127/health')
+    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:43137/health')
     $request.Proxy = $null
     $request.AllowAutoRedirect = $false
     $request.Timeout = 2000
@@ -41,7 +41,7 @@ public static class TrendWorkbenchStopArgs {
 '@
     }
     $arguments = [TrendWorkbenchStopArgs]::Split($process.CommandLine)
-    if ($arguments.Length -ne 4 -or $arguments[2] -ne '--port' -or $arguments[3] -ne '43127' -or ![IO.Path]::IsPathRooted($arguments[1])) { throw '进程启动参数不匹配，未停止任何进程。' }
+    if ($arguments.Length -ne 4 -or $arguments[2] -ne '--port' -or $arguments[3] -ne '43137' -or ![IO.Path]::IsPathRooted($arguments[1])) { throw '进程启动参数不匹配，未停止任何进程。' }
     if (![string]::Equals([IO.Path]::GetFullPath($arguments[1]), $serverPath, [StringComparison]::OrdinalIgnoreCase)) { throw '进程运行的不是此工作台服务，未停止任何进程。' }
     Stop-Process -Id $serverPid -ErrorAction Stop
     Write-Output '趋势判断工作台的本机服务已停止。下次双击桌面图标会自动启动。'

@@ -11,7 +11,7 @@ export default function FourHourCoverage({data,bars,replay}:{data:MarketData;bar
   const {t}=useLanguage(),market=data.instrument.market;
   const [open,setOpen]=useState(false),[limit,setLimit]=useState(30);
   const audit=useMemo(()=>{
-    if((market!=='cn'&&market!=='hk'&&market!=='us')||data.interval!=='4h')return null;
+    if((market!=='cn'&&market!=='us'&&market!=='hk')||data.interval!=='4h')return null;
     let asOf=Date.parse(data.asOf)/1000;
     const last=bars.at(-1);
     if(replay&&last)asOf=Math.min(asOf,candleAvailableAt(last,market,'4h',data.source));

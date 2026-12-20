@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
+import { fork } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve, relative, extname, join } from 'node:path';
@@ -136,7 +137,7 @@ const publicRoot=resolve(appRoot,'public');
 const buildId='unpackaged';
 const autoExit=!process.argv.includes('--no-auto-exit')&&process.env.TREND_WORKBENCH_NO_AUTO_EXIT!=='1';
 const portIndex=process.argv.indexOf('--port');
-const requestedPort=portIndex<0?43127:Number(process.argv[portIndex+1]);
+const requestedPort=portIndex<0?43137:Number(process.argv[portIndex+1]);
 if(!Number.isInteger(requestedPort)||(requestedPort!==0&&requestedPort<1024)||requestedPort>65535)throw new Error('Invalid local port');
 const hostsFlagIdx=(()=>{const a=process.argv.indexOf('--hosts');return a>=0?a:process.argv.indexOf('--host');})();
 const rawHosts=hostsFlagIdx>=0?process.argv[hostsFlagIdx+1]:(process.env.TREND_WORKBENCH_HOSTS||'');
@@ -179,6 +180,38 @@ async function interactiveRequest(load){
   try{return await load();}
   finally{interactiveInFlight--;}
 }
+// Only the child knows the radar's data directory. The workbench receives a
+// loopback port over IPC, never a secret, profile or provider response.
+let radar;
+function openRadar(){
+  if(radar)return radar.ready;
+  const env={TREND_RADAR_PARENT_ORIGIN:origin};
+  for(const [key,value] of Object.entries(process.env)){
+    if(/^(?:HOME|USERPROFILE|LOCALAPPDATA|SystemRoot|PATH|TEMP|TMP|TMPDIR|LANG|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i.test(key))env[key]=value;
+  }
+  const child=fork(resolve(appRoot,'meme-radar/src/main.mjs'),[],{
+    cwd:appRoot,env,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc']
+  });
+  const ready=new Promise((accept,reject)=>{
+    const failed=()=>{
+      clearTimeout(timer);
+      if(radar?.child===child)radar=undefined;
+      reject(new Error('Meme 雷达启动失败，请重试。'));
+    };
+    const timer=setTimeout(()=>{failed();child.kill();},15000);
+    child.once('exit',failed);
+    child.once('error',failed);
+    child.once('message',message=>{
+      if(!Number.isInteger(message?.port)||message.port<1024||message.port>65535){
+        failed();child.kill();return;
+      }
+      clearTimeout(timer);
+      accept({origin:'http://127.0.0.1:'+message.port});
+    });
+  });
+  radar={child,ready};
+  return ready;
+}
 async function readJsonBody(req,maxBytes=65536){
   const chunks=[];let total=0;
   for await(const chunk of req){
@@ -213,6 +246,7 @@ let exitTimer;
 let activeBacktestWorker=null;
 function higherIntervalFor(market,interval){
   const next={'1m':'5m','5m':'15m','15m':'1h','30m':'4h','1h':'4h','4h':'1d','1d':'1w','1w':'1M','1M':null};
+  if(market==='hkf')return null;
   if(market==='cn'&&interval==='1h')return '1d';
   if(market==='cn'&&interval==='4h')return '1w';
   return next[interval]??null;
@@ -278,6 +312,7 @@ function runBacktestWorker({appRoot,primary,higher,canLoadMinutes,options,archiv
   });
 }
 function shutdown(reason='No workbench windows remain. Stopping local service.'){
+  if(radar?.child.connected)radar.child.disconnect();
   console.log(reason);
   hubStream.close();
   if(activeBacktestWorker){try{void activeBacktestWorker.terminate();}catch{}activeBacktestWorker=null;}
@@ -438,6 +473,13 @@ const requestHandler=async(req,res)=>{
           truncated:primaryResult.truncated,
         },
       });
+    }
+    if(url.pathname==='/api/meme-radar'){
+      if(req.method!=='GET'||!windows.size||req.headers.host!=='127.0.0.1:'+port||
+        (req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')){
+        return json(res,403,{error:'请在工作台内打开 Meme 雷达。'});
+      }
+      return json(res,200,await openRadar());
     }
     if(url.pathname==='/api/search'){
       const q=url.searchParams.get('q')||'';

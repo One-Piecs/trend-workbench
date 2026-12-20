@@ -16,6 +16,8 @@ README = """趋势判断工作台 · Windows x64
 请将目录放在可写入的位置。程序使用系统 Microsoft Edge 打开独立窗口，已包含 Node 运行环境。
 在线行情需要网络。关闭工作台窗口后，本机行情服务会退出。
 
+Meme 雷达需自行配置 AVE 只读行情 Key。验证后以明文保存在本机，可在雷达设置中移除。不要分享配置目录。
+
 开发者（DeFi狙击手）  https://x.com/bi_9527zx
 社区交流  https://t.me/jujishou9527
 """

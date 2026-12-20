@@ -32,6 +32,8 @@
   color: var(--chart-ink);
   font-variant-numeric: tabular-nums;
 }
+html:is([data-workbench-theme="tradingview"], [data-workbench-theme="amethyst"]) .trading-chart {
+}
 .trading-readout, .trading-levels-head {
   display: flex;
   align-items: center;
@@ -67,6 +69,24 @@
   cursor: pointer;
 }
 .trading-zoom button { width: 30px; }
+.draw-controls { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.draw-controls button { display:inline-flex; align-items:center; gap:5px; min-height:30px; padding:3px 7px; font:inherit; font-size:13px; white-space:nowrap; border:1px solid var(--border); border-radius:5px; cursor:pointer; background:var(--card); color:var(--secondary); }
+.draw-controls .draw-picker:is(:hover,[aria-expanded=true],[data-active]) { border-color:var(--primary); background:var(--selected); color:var(--primary); }
+.draw-controls .draw-picker:disabled { opacity:.55; cursor:default; }
+.draw-controls .draw-exit { font-size:12px; color:var(--foreground); }
+.draw-controls .draw-hint { inline-size:10em; max-inline-size:100%; color:var(--muted-foreground); font-size:12px; line-height:1.35; }
+:lang(en) .draw-controls .draw-hint { inline-size:18em; }
+.draw-dropdown { position:fixed; z-index:130; overflow-y:auto; overscroll-behavior:contain; box-sizing:border-box; padding:5px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--foreground); box-shadow:0 10px 30px #0003; scrollbar-width:thin; }
+.draw-dropdown button { display:flex; width:100%; min-height:31px; align-items:center; justify-content:space-between; gap:10px; padding:4px 9px; text-align:start; font:inherit; font-size:13px; color:inherit; border:0; border-radius:4px; background:transparent; cursor:pointer; }
+.draw-dropdown button:is(:hover,:focus-visible,[aria-checked=true]) { color:var(--primary); background:var(--selected); }
+.draw-dropdown button:focus-visible, .draw-controls button:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+.draw-dropdown kbd { font-size:11px; color:var(--muted-foreground); background:transparent; }
+.draw-dropdown .draw-group-title { margin-top:4px; padding:7px 9px 2px; border-top:1px solid var(--border); font-size:11px; color:var(--muted-foreground); }
+.draw-dropdown .draw-undo { margin-top:5px; border-top:1px solid var(--border); border-radius:0; }
+.draw-dropdown .draw-undo span { display:inline-flex; align-items:center; gap:6px; }
+.draw-dropdown .draw-undo:disabled { opacity:.5; cursor:default; }
+.manual-chart-mark text { font-size: 12px; fill: var(--chart-vwap); stroke: var(--chart-paper); stroke-width: 3px; paint-order: stroke; }
+.terminal-chart[data-drawing-mode] { cursor: crosshair; }
 .trading-zoom button:hover, .trading-levels-head button:hover { color: var(--chart-ink); background: #edf3f7; }
 .trading-chart button:focus-visible { outline: 2px solid var(--chart-pen); outline-offset: 2px; }
 .trading-chart .chart-scroll {
@@ -76,6 +96,7 @@
 }
 .chart-panel.chart-focused .trading-chart .chart-scroll { height: clamp(370px, calc(100dvh - var(--chart-top, 254px) - 3px), 1120px); }
 .trading-chart .chart-scroll .terminal-chart { width: 100%; height: 100%; min-height: 0; touch-action: pan-y; }
+.trading-chart .chart-scroll .terminal-chart[data-drawing-mode] { touch-action:none; user-select:none; }
 .trading-chart .chart-scroll:focus-visible { outline: 2px solid var(--chart-pen); outline-offset: -2px; }
 .trading-chart svg text { font-variant-numeric: tabular-nums; }
 .trading-levels { border-top: 1px solid var(--chart-line); background: var(--chart-paper); }
@@ -137,3 +158,8 @@
 .session-legend { display: flex; justify-content: flex-start; }
 .session-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--chart-muted); margin-right: 14px; }
 .session-legend-item i { width: 12px; height: 10px; border-radius: 2px; border: 1px solid var(--chart-grid); display: inline-block; }
+.futures-access-line {display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;padding:0 1rem;color:var(--chart-muted);font-size:.85rem}
+.futures-access-line:empty {display:none}
+.commodity-listings {display:flex;flex-wrap:wrap;gap:.35rem;padding:.4rem 1rem;border-bottom:1px solid var(--border)}
+.commodity-listings button {padding:.25rem .5rem;color:var(--chart-muted);font-size:.82rem;border-radius:.35rem}
+.commodity-listings button[aria-pressed=true] {background:var(--muted);color:var(--foreground);font-weight:600}

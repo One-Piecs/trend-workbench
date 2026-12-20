@@ -18,7 +18,7 @@ async function yahoo(symbol:string,interval:Interval,rows:Candle[],now:string) {
     const url=String(input);urls.push(url);
     if(!url.includes('yahoo'))return new Response('Unused alternate source',{status:503});
     return new Response(JSON.stringify({chart:{result:[{
-      meta:{dataGranularity:granularity,exchangeTimezoneName:'America/New_York',currency:'USD',currentTradingPeriod:{regular:{end:epoch(`${now.slice(0,10)}T16:00:00-05:00`)}}},
+      meta:{symbol,dataGranularity:granularity,exchangeTimezoneName:'America/New_York',currency:'USD',currentTradingPeriod:{regular:{end:epoch(`${now.slice(0,10)}T16:00:00-05:00`)}}},
       timestamp:rows.map(c=>c.time),indicators:{quote:[{open:rows.map(c=>c.open),high:rows.map(c=>c.high),low:rows.map(c=>c.low),close:rows.map(c=>c.close),volume:rows.map(c=>c.volume)}]},
     }]}}));
   };

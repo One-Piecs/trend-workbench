@@ -2,6 +2,17 @@
 
 本文件记录 `trend-workbench` 的主要功能变更与修复说明，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased] - 2026-12-20（合并上游 V3 至 `feat/longbridge-hub-integration`）
+
+### 新增与同步（Upstream V3 `87b3d02`）
+- 合并上游 V3 全部新特性：极光脉冲默认主题与仪表组件（`aurora-*.css` / `aurora-*.tsx`）、15 种主图画线工具（`chart-drawings.tsx`）、独立 Meme 雷达进程与 `/api/meme-radar` 入口、9 个市场分类（新增期货与永续 `cnf` / `hkf` / `usf` / `perp` 及股票代币搜索筛选）、Yahoo 股票交易 WebSocket 报价、自动更早历史加载（`AUTO_HISTORY_TARGET = 3200`）、V3 `target1` 验证退出模型（`forecast-validation-1.2`）及官方港交所 `XHKG` 日历（覆盖至 2027 年）。
+- 移除旧版 `WatchMonitor` 轮询组件；桌面默认端口调整为 `43137`（Linux `run.sh` / `deploy.sh` 仍显式使用 `44123`）。
+
+### 保留的分支能力
+- 完整保留 `longbridge-hub` 多市场接入（美股含夜盘 / 港股 / `cnRealtime` 自动门控 A 股）、WebSocket → SSE `/api/live-stream` 推流桥、Longbridge CLI 美股夜盘回退、美股盘前/盘后/夜盘图表着色与双时钟坐标轴、SQLite 按行历史缓存（保留 `~/.cache/TrendWorkbench/history-v2.sqlite` 兼容已有数据）、后台自选同步与远程自选接口、缓存滚动回测 UI/Worker/CLI、可折叠侧栏与 Linux 多地址侦听部署脚本。
+
+---
+
 ## [Unreleased] - 2026-11-30（分支 `feat/longbridge-hub-integration`）
 
 ### 新增（Added）

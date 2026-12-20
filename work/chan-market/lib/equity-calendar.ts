@@ -1,6 +1,7 @@
 import { equityCalendarData } from './equity-calendar-data.ts';
 
-type Market = 'us'|'hk'|'cn';
+export type EquityMarket = 'us'|'cn'|'hk';
+type Market = EquityMarket;
 export interface SessionWindow { start:number; end:number }
 interface Session { status:'open'|'closed'|'unknown'; segments:readonly SessionWindow[] }
 const unknown:Session={status:'unknown',segments:[]};
@@ -25,7 +26,7 @@ export function equitySessionOn(market:Market,date:string):Session {
   return code==='0'?closed:{status:'open',segments:table.layouts[Number(code)]};
 }
 
-const clocks=Object.fromEntries(Object.entries({cn:'Asia/Shanghai',hk:'Asia/Hong_Kong',us:'America/New_York'}).map(([market,timeZone])=>
+const clocks=Object.fromEntries(Object.entries({cn:'Asia/Shanghai',us:'America/New_York',hk:'Asia/Hong_Kong'}).map(([market,timeZone])=>
   [market,new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})]
 )) as Record<Market,Intl.DateTimeFormat>;
 
@@ -40,6 +41,13 @@ export function equitySessionDate(market:Market,epochSeconds:number):string {
   return equityExchangeClock(market,epochSeconds).date;
 }
 
+/** Conservative public-feed allowance. HKEX's closing auction can last up
+ * to ten minutes after continuous trading ends, including on half days. */
+export function equityConfirmationDelay(market:Market,endsSession=false):number {
+  if(market==='cn')return 120;
+  return market==='hk'&&endsSession?1500:900;
+}
+
 export function equityWeekLastSession(market:Market,date:string):{date:string;end:number}|undefined {
   const day=Date.parse(date+'T00:00:00Z');
   if(!Number.isFinite(day))return;
@@ -52,6 +60,19 @@ export function equityWeekLastSession(market:Market,date:string):{date:string;en
     if(session.status==='open')last={date:key,end:session.segments.at(-1)!.end};
   }
   return last;
+}
+
+export function equityMonthLastSession(market:Market,date:string):{date:string;end:number}|undefined {
+  const last=new Date(date+'T00:00:00Z');
+  last.setUTCMonth(last.getUTCMonth()+1,0);
+  const month=last.getUTCMonth();
+  while(last.getUTCMonth()===month){
+    const key=last.toISOString().slice(0,10);
+    const session=equitySessionOn(market,key);
+    if(session.status==='unknown')return;
+    if(session.status==='open')return {date:key,end:session.segments.at(-1)!.end};
+    last.setUTCDate(last.getUTCDate()-1);
+  }
 }
 
 /** Split after 240 traded minutes. The A-share window spans its lunch break,

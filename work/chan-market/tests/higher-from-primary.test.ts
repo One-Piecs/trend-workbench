@@ -33,6 +33,15 @@ test('crypto parents require each complete UTC child slot and preserve OHLCV and
     assert.equal(primary.candles.length,35*size);assert.deepEqual(primary.warnings,['original warning']);
   }
 });
+test('Hong Kong Yahoo intervals can be compared only on the same provider price basis',()=>{
+  const data=dataset('hk','1h',[],'Yahoo Finance 港股行情 · query1.finance.yahoo.com · 30分钟聚合1小时');
+  data.adjustment='来源OHLC（未使用调整收盘价）；成交量单位：股';
+  const higher={...data,interval:'4h' as const,source:'Yahoo Finance 港股行情 · query2.finance.yahoo.com · 30分钟聚合4小时'};
+  assert.ok(compatibleMarketFeeds(data,higher));
+  assert.equal(compatibleMarketFeeds(data,{...higher,adjustment:'按调整后收盘价等比例调整OHLC'}),false);
+  assert.equal(compatibleMarketFeeds(data,{...higher,source:'腾讯证券 港股行情'}),false);
+});
+
 test('missing children, forming bars and trailing partial parents are skipped without filling prices',()=>{
   const rows=Array.from({length:40*4+2},(_,i)=>bar(start+i*3600,i));
   rows.splice(5,1);rows[25].closed=false;

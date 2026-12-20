@@ -15,6 +15,9 @@ const engineFiles=[
   'lib/confluence.ts','lib/confluence-types.ts','lib/timeframe-context.ts','lib/forecast-journal.ts','lib/forecast-audit.ts',
   'lib/higher-from-primary.ts','lib/equity-four-hour.ts','lib/equity-calendar.ts','lib/equity-calendar-data.ts',
   'lib/commodity-session.ts','lib/commodity-analysis.ts','lib/forecast-validation.ts','lib/forecast-validation-minutes.ts',
+  'lib/history-window.ts','lib/market-kinds.ts','lib/market-feed-identity.ts','lib/quote-overlay.ts',
+  'lib/asian-futures-time.ts','lib/asian-futures-quote-time.ts','lib/asian-futures-catalog.ts','lib/future-contract.ts',
+  'lib/asian-futures-continuity.ts','lib/breakout-observation.ts','lib/breakout-vwap.ts','lib/center-layers.ts',
   'lib/historical-minutes.ts','scripts/validate-forecast.ts',
 ];
 async function engineHashes(){return Object.fromEntries(await Promise.all(engineFiles.map(async p=>[p,sha256(await readFile(resolve(repo,p)))])));}

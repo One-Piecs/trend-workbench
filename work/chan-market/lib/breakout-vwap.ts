@@ -1,3 +1,5 @@
+import {isAsiaFuture,isChicagoFuture,tradesContinuously} from './market-kinds.ts';
+import {consecutiveAsianFutureBars} from './asian-futures-continuity.ts';
 import {priorCenterCrossing} from './breakout-observation.ts';
 import {equityExchangeClock,equityFourHourWindows,equitySessionOn} from './equity-calendar.ts';
 import {candleAvailableAt} from './timeframe-context.ts';
@@ -7,7 +9,7 @@ import type {Candle,Interval,Market} from './market-types.ts';
 
 const dayMs=86400000;
 const minutes={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60} as const;
-type EquityMarket='cn'|'hk'|'us';
+type EquityMarket='cn'|'us'|'hk';
 type Breakout=NonNullable<ReturnType<typeof priorCenterCrossing>>;
 export type VwapResult=
   |{status:'ready';anchor:number;crossing:Breakout;points:{index:number;value:number}[]}
@@ -29,9 +31,10 @@ function periodStart(date:string,period:'1w'|'1M') {
 
 /** The two labels must cover neighbouring trading bars. Exchange-local
  * slots handle early closes, lunch, DST and start-/end-labelled feeds. */
-export function breakoutBarContinuity(market:Market,interval:Interval,source:string) {
-  if(market==='commodity')return (a:Candle,b:Candle)=>consecutiveCommodityBars(a.time,b.time,interval);
-  if(market==='crypto')return (a:Candle,b:Candle)=>candleAvailableAt(a,market,interval)===b.time;
+export function breakoutBarContinuity(market:Market,interval:Interval,source:string,symbol='') {
+  if(isAsiaFuture(market))return (a:Pick<Candle,'time'>,b:Pick<Candle,'time'>)=>consecutiveAsianFutureBars(market,symbol,interval,a.time,b.time);
+  if(isChicagoFuture(market))return (a:Pick<Candle,'time'>,b:Pick<Candle,'time'>)=>consecutiveCommodityBars(a.time,b.time,interval);
+  if(tradesContinuously(market))return (a:Pick<Candle,'time'>,b:Pick<Candle,'time'>)=>candleAvailableAt(a,market,interval)===b.time;
   const slotCache=new Map<string,number[]>();
   function slots(date:string) {
     const known=slotCache.get(date);
@@ -40,7 +43,7 @@ export function breakoutBarContinuity(market:Market,interval:Interval,source:str
     if(interval==='4h')times.push(...equityFourHourWindows(market as EquityMarket,date).map(w=>w.start));
     else {
       const size=minutes[interval as keyof typeof minutes];
-      const endLabel=(market==='cn'&&!/Longbridge/i.test(source))||/东方财富|Eastmoney|周期结束/i.test(source);
+      const endLabel=(market==='cn'&&!/Longbridge/i.test(source))||(market!=='hk'&&/东方财富|Eastmoney|周期结束/i.test(source));
       for(const segment of equitySessionOn(market as EquityMarket,date).segments){
         for(let m=segment.start;m<segment.end;m+=size)times.push(endLabel?Math.min(m+size,segment.end):m);
       }
@@ -48,7 +51,7 @@ export function breakoutBarContinuity(market:Market,interval:Interval,source:str
     slotCache.set(date,times);
     return times;
   }
-  return (a:Candle,b:Candle)=>{
+  return (a:Pick<Candle,'time'>,b:Pick<Candle,'time'>)=>{
     if(!(b.time>a.time))return false;
     const p=equityExchangeClock(market,a.time),q=equityExchangeClock(market,b.time);
     if(!p.date||!q.date)return false;
@@ -93,10 +96,10 @@ export function weightedBreakoutLine(bars:Candle[],anchor:number,end:number,cros
 
 /** Scan the entire loaded prefix from newest to oldest, yielding once per
  * candidate so a large imported chart can't block pointer or replay events. */
-export function* breakoutVwap(bars:Candle[],market:Market,interval:Interval,source:string,end=bars.length):Generator<void,VwapResult> {
+export function* breakoutVwap(bars:Candle[],market:Market,interval:Interval,source:string,end=bars.length,symbol=''):Generator<void,VwapResult> {
   while(end>0&&bars[end-1].closed!==true)end--;
   const start=market==='commodity'?positiveRunStart(bars.slice(0,end),market):0;
-  const adjacent=breakoutBarContinuity(market,interval,source);
+  const adjacent=breakoutBarContinuity(market,interval,source,symbol);
   for(let i=end-1;i>=start+2;i--){
     const prev=bars[i-1],bar=bars[i];
     if(prev.closed!==true||!adjacent(prev,bar))return {status:'incomplete'};
