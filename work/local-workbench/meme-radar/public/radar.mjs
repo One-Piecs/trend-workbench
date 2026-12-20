@@ -759,7 +759,7 @@ function renderManagement(data) {
   alerts.forEach(function (event) {
     desktopAlert(event.chain + ':' + event.type + ':' + event.at, t(event.type === 'CANDIDATE_NEW' ? 'newCandidateAlert' : 'riskAlert'), event.message, event.at);
   });
-  const lastSuccess = scheduler.lastSuccessAt || data.lastSuccessAt;
+  const lastSuccess = data.scheduler?.lastSuccessAt || data.lastSuccessAt;
   if (lastSuccess && Date.now() - lastSuccess > 10 * 60000 && data.aveConnection && data.aveConnection.configured) {
     desktopAlert('scanner-stale:' + lastSuccess, t('failureAlert'), t('appTitle'), Date.now());
   }
