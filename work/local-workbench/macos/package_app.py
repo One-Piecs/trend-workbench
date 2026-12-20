@@ -124,13 +124,17 @@ def main():
         }
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
         (root / "使用说明.txt").write_text(INSTRUCTIONS, encoding="utf-8")
+        # The Node archive is verified before it is placed in the bundle.  A
+        # relocated upstream signature can fail macOS's nested-code check, so
+        # give the helper a fresh ad-hoc signature before signing the app.
+        if not args.signer:
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(node)], check=True)
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(node)], check=True)
         if args.signer:
             subprocess.run([str(args.signer.resolve()), "sign", "--shallow", "--exclude", "**/node", "--timestamp-url", "none", str(bundle)], check=True)
         else:
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(bundle)], check=True)
-            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--deep", str(bundle)], check=True)
-        if sha256(node) != NODE_SHA256:
-            raise ValueError("Signing changed the original Node binary")
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(bundle)], check=True)
         if not (contents / "_CodeSignature/CodeResources").is_file():
             raise ValueError("Application resource envelope was not written")
         output.parent.mkdir(parents=True, exist_ok=True)

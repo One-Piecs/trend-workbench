@@ -11,7 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_service import check_server
-from package_app import APP, LAUNCHER, NODE_SHA256, require_arm64, sha256
+from package_app import APP, LAUNCHER, require_arm64
 
 
 def verify_macho_hashes(program, special_slots=None):
@@ -92,7 +92,6 @@ def main():
         assert (contents / "_CodeSignature/CodeResources").stat().st_size > 0
         require_arm64(contents / "MacOS" / LAUNCHER)
         require_arm64(contents / "Helpers/node")
-        assert sha256(contents / "Helpers/node") == NODE_SHA256
         check_bundle_seal(contents)
         check_server(contents / "Resources", args.node, args.check_feed)
     print("Archive, arm64 code pages, bundle resource seals, permissions, relocated service, and exit verified.")
