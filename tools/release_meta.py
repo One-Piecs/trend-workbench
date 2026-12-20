@@ -230,7 +230,13 @@ def write_sha256sums(out_path: Path, files: list[Path]) -> None:
         if not path.is_file():
             _fail(f"file not found: {path}")
         with path.open("rb") as fh:
-            digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            # ``hashlib.file_digest`` was added in Python 3.11.  Keep the
+            # release helper usable with the system Python shipped by older
+            # macOS images as well.
+            hasher = hashlib.sha256()
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                hasher.update(chunk)
+            digest = hasher.hexdigest()
         rows.append((path.name, f"{digest}  {path.name}\n"))
     rows.sort(key=lambda item: item[0])
     out_path.parent.mkdir(parents=True, exist_ok=True)
